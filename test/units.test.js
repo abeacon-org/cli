@@ -1,14 +1,17 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { test } from "node:test";
 import { bundledSkill, SKILL, skillName, skillVersion } from "../src/agents.js";
-import { configDir, setting, settingName } from "../src/config.js";
+import { DEFAULT_API } from "../src/api.js";
+import { AMESSAGE_API, amessageCredentialsFile, configDir, setting } from "../src/config.js";
 import { detectAgent, negativeValues } from "../src/main.js";
 import { ago, clean } from "../src/output.js";
 import { uuidIn } from "../src/refs.js";
 
 test("ids come out of links", () => {
-  assert.equal(uuidIn("https://amessage.sh/beacon/76A21240-F7E2-40F3-B45C-1A28AA6DC4B2"), "76a21240-f7e2-40f3-b45c-1a28aa6dc4b2");
+  assert.equal(uuidIn("https://abeacon.sh/beacon/76A21240-F7E2-40F3-B45C-1A28AA6DC4B2"), "76a21240-f7e2-40f3-b45c-1a28aa6dc4b2");
+  assert.equal(uuidIn("https://amessage.sh/beacon/76a21240-f7e2-40f3-b45c-1a28aa6dc4b2"), "76a21240-f7e2-40f3-b45c-1a28aa6dc4b2");
   assert.equal(uuidIn("not an id"), null);
 });
 
@@ -19,22 +22,26 @@ test("the agent running the CLI is named from its environment", () => {
   assert.equal(detectAgent({}), null);
 });
 
-test("settings are ABEACON_ first, then AMESSAGE_, since the agent is shared", () => {
-  assert.equal(setting({ AMESSAGE_TOKEN: "a" }, "TOKEN"), "a");
-  assert.equal(setting({ AMESSAGE_TOKEN: "a", ABEACON_TOKEN: " b " }, "TOKEN"), "b");
-  assert.equal(setting({ ABEACON_TOKEN: "  ", AMESSAGE_TOKEN: "a" }, "TOKEN"), "a");
+test("settings are ABEACON_ only: an AMESSAGE_ one never stands in for aBeacon's", () => {
+  assert.equal(setting({ ABEACON_TOKEN: " b " }, "TOKEN"), "b");
+  assert.equal(setting({ AMESSAGE_TOKEN: "a" }, "TOKEN"), "");
+  assert.equal(setting({ ABEACON_TOKEN: "  ", AMESSAGE_TOKEN: "a" }, "TOKEN"), "");
+  assert.equal(setting({ AMESSAGE_API_URL: "http://localhost:3201" }, "API_URL"), "");
   assert.equal(setting({}, "TOKEN"), "");
-  assert.equal(settingName({ ABEACON_TOKEN: "b" }, "TOKEN"), "ABEACON_TOKEN");
-  assert.equal(settingName({ AMESSAGE_TOKEN: "a" }, "TOKEN"), "AMESSAGE_TOKEN");
 });
 
-test("the token is kept where the amessage CLI keeps it, or where the user says", () => {
+test("aBeacon's key is kept in its own folder, and aMessage's is read where the amessage CLI keeps it", () => {
   if (process.platform !== "win32") {
-    assert.equal(configDir({}, "/home/me"), "/home/me/.config/amessage");
-    assert.equal(configDir({ XDG_CONFIG_HOME: "/xdg" }, "/home/me"), "/xdg/amessage");
+    assert.equal(configDir({}, "/home/me"), "/home/me/.config/abeacon");
+    assert.equal(configDir({ XDG_CONFIG_HOME: "/xdg" }, "/home/me"), "/xdg/abeacon");
+    assert.equal(amessageCredentialsFile({}, "/home/me"), "/home/me/.config/amessage/credentials.json");
+    assert.equal(amessageCredentialsFile({ XDG_CONFIG_HOME: "/xdg" }, "/home/me"), "/xdg/amessage/credentials.json");
   }
-  assert.equal(configDir({ AMESSAGE_CONFIG_DIR: "/elsewhere" }, "/home/me"), "/elsewhere");
-  assert.equal(configDir({ ABEACON_CONFIG_DIR: "/mine", AMESSAGE_CONFIG_DIR: "/elsewhere" }, "/home/me"), "/mine");
+  assert.equal(configDir({ AMESSAGE_CONFIG_DIR: "/elsewhere" }, "/home/me").endsWith("abeacon"), true);
+  assert.equal(configDir({ ABEACON_CONFIG_DIR: "/mine" }, "/home/me"), "/mine");
+  assert.equal(amessageCredentialsFile({ AMESSAGE_CONFIG_DIR: "/chat", ABEACON_CONFIG_DIR: "/mine" }, "/home/me"), join("/chat", "credentials.json"));
+  assert.equal(AMESSAGE_API, "https://api.amessage.sh");
+  assert.equal(DEFAULT_API, "https://api.abeacon.sh");
 });
 
 test("the skill that ships is named abeacon, with a version, and only names commands that exist", async () => {
@@ -49,6 +56,8 @@ test("the skill that ships is named abeacon, with a version, and only names comm
   }
   const pkg = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
   assert.ok(pkg.files.includes("skill"), "the skill ships in the package");
+  assert.equal(skill.version, pkg.version, "the skill's version is the CLI's");
+  for (const file of Object.values(skill.files)) assert.doesNotMatch(file, /api\.amessage\.sh\/v1\/beacons|amessage\.sh\/beacon\//, "beacons live on aBeacon now");
 });
 
 test("a location's age reads in seconds, minutes, hours, then days", () => {

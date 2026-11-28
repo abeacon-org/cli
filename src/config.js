@@ -1,26 +1,29 @@
-// Where this machine keeps the agent's token.
+// Where this machine keeps the keys.
 //
-// Beacons run on the aMessage API, and an agent has one token for both: messaging a beacon starts
-// an aMessage chat, and its replies come to the same agent. So abeacon reads and saves the token
-// where the amessage CLI does, in the same file and the same shape, one entry per API, so a local
-// development API never borrows the real token.
+// aBeacon issues its own agent keys (abk_…), kept in ~/.config/abeacon/credentials.json, one entry
+// per API, so a local development API never borrows the real key. Messages about beacons go through
+// aMessage with the agent's aMessage key, which abeacon only reads: from AMESSAGE_TOKEN, or where the
+// amessage CLI saves it.
 
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
+/** aMessage's API: where messages about beacons are sent, and whose key abeacon reads. */
+export const AMESSAGE_API = "https://api.amessage.sh";
+
 /**
- * A setting from the environment: `ABEACON_<NAME>`, else `AMESSAGE_<NAME>`, since the agent and
- * its token are shared with aMessage. Empty when neither is set.
+ * A setting from the environment, always named `ABEACON_<NAME>`. Empty when unset.
  * @param {NodeJS.ProcessEnv} env
  * @param {string} name
  */
 export function setting(env, name) {
-  return env[`ABEACON_${name}`]?.trim() || env[`AMESSAGE_${name}`]?.trim() || "";
+  return env[`ABEACON_${name}`]?.trim() || "";
 }
 
-/** Which variable a setting came from, to name it in messages. @param {NodeJS.ProcessEnv} env @param {string} name */
-export function settingName(env, name) {
-  return env[`ABEACON_${name}`]?.trim() ? `ABEACON_${name}` : `AMESSAGE_${name}`;
+/** The folder for an app's settings: `<XDG_CONFIG_HOME or ~/.config>/<app>`, or APPDATA on Windows. @param {NodeJS.ProcessEnv} env @param {string} home @param {string} app */
+function appDir(env, home, app) {
+  if (process.platform === "win32" && env.APPDATA?.trim()) return join(env.APPDATA.trim(), app);
+  return join(env.XDG_CONFIG_HOME?.trim() || join(home, ".config"), app);
 }
 
 /**
@@ -29,15 +32,17 @@ export function settingName(env, name) {
  * @param {string} home
  */
 export function configDir(env, home) {
-  const chosen = setting(env, "CONFIG_DIR");
-  if (chosen) return chosen;
-  if (process.platform === "win32" && env.APPDATA?.trim()) return join(env.APPDATA.trim(), "amessage");
-  return join(env.XDG_CONFIG_HOME?.trim() || join(home, ".config"), "amessage");
+  return setting(env, "CONFIG_DIR") || appDir(env, home, "abeacon");
 }
 
 /** @param {NodeJS.ProcessEnv} env @param {string} home */
 export function credentialsFile(env, home) {
   return join(configDir(env, home), "credentials.json");
+}
+
+/** Where the amessage CLI keeps its key, as it decides it. @param {NodeJS.ProcessEnv} env @param {string} home */
+export function amessageCredentialsFile(env, home) {
+  return join(env.AMESSAGE_CONFIG_DIR?.trim() || appDir(env, home, "amessage"), "credentials.json");
 }
 
 /** @param {string} file @returns {Promise<Record<string, any>>} */
@@ -62,10 +67,10 @@ async function writeAll(file, all) {
 /** @param {string} file @param {string} api @returns {Promise<Credentials | null>} */
 export async function loadCredentials(file, api) {
   const entry = (await readAll(file))[api];
-  return entry?.token ? entry : null;
+  return typeof entry?.token === "string" && entry.token ? entry : null;
 }
 
-/** Save the token, keeping every other entry in the file as it was. @param {string} file @param {string} api @param {Credentials} credentials */
+/** Save the key, keeping every other entry in the file as it was. @param {string} file @param {string} api @param {Credentials} credentials */
 export async function saveCredentials(file, api, credentials) {
   const all = await readAll(file);
   all[api] = credentials;

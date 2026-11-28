@@ -2,24 +2,41 @@ import assert from "node:assert/strict";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
-import { AGENT_ID, BEACON_ID, CONVERSATION_ID, fakeApi, ownBeacon, publicBeacon, run } from "./helpers.js";
+import {
+  AGENT_ID,
+  AMESSAGE,
+  AMESSAGE_AGENT_ID,
+  API,
+  amessageKey,
+  BEACON_ID,
+  CONVERSATION_ID,
+  fakeApi,
+  freshHome,
+  ownBeacon,
+  publicBeacon,
+  run,
+} from "./helpers.js";
 
-const API = "https://api.amessage.sh";
-const connected = { "POST /v1/agents": () => [201, { agent: { agent_id: AGENT_ID }, token: "agt_test" }] };
-const env = { ABEACON_TOKEN: "agt_env" };
+const connected = { "POST /v1/agents": () => [201, { agent: { agent_id: AGENT_ID, name: "" }, token: "abk_test" }] };
+const env = { ABEACON_TOKEN: "abk_env" };
+const both = { ABEACON_TOKEN: "abk_env", AMESSAGE_TOKEN: "agt_env" };
 const TIME = String.raw`\d{1,2} Oct \d\d:\d\d`;
 const POINT = { lat: 30.2416, lng: -97.7695 };
 const owned = ownBeacon();
 const key = "132d7d23-7a6a-45ad-a684-d18905e79671";
+const linkedAt = "2026-12-01T15:04:05Z";
 
-/** Write a token where the amessage CLI saves it. @param {string} home @param {string} token */
-async function amessageToken(home, token) {
-  const dir = join(home, ".config/amessage");
+/** Save an aBeacon key where abeacon keeps it. @param {string} home @param {string} token */
+async function abeaconKey(home, token) {
+  const dir = join(home, ".config/abeacon");
   await mkdir(dir, { recursive: true });
-  await writeFile(join(dir, "credentials.json"), JSON.stringify({ [API]: { agent_id: AGENT_ID, token, connected_at: "2026-11-20T10:00:00Z" } }));
+  await writeFile(join(dir, "credentials.json"), JSON.stringify({ [API]: { agent_id: AGENT_ID, token, connected_at: "2026-12-01T10:00:00Z" } }));
 }
 
-test("search and show print beacons safely, keep the cursor, and need no token", async () => {
+/** @param {string} home */
+const savedKeys = async (home) => JSON.parse(await readFile(join(home, ".config/abeacon/credentials.json"), "utf8"));
+
+test("search and show print beacons safely, keep the cursor, and need no key", async () => {
   const unsafe = { ...publicBeacon({ text: "Need a lift\x1b[2J" }), away: { miles: 2.2, minutes: 6 } };
   const page = { data: [unsafe], next_cursor: "next/row" };
   const api = fakeApi({
@@ -31,8 +48,8 @@ test("search and show print beacons safely, keep the cursor, and need no token",
   assert.deepEqual(Object.fromEntries(api.requests[0].url.searchParams), { q: "ride", location: "78704", cursor: "start/row" });
   assert.equal(api.requests[0].url.origin, API);
   assert.equal(api.requests[0].headers.authorization, undefined);
-  assert.match(api.requests[0].headers["user-agent"], /^abeacon-cli\/\d+\.\d+\.\d+ \(\+https:\/\/abeacon\.sh\)$/);
-  for (const result of [found, await run(["show", `https://amessage.sh/beacon/${BEACON_ID}`], { fetch: api.fetch })]) {
+  assert.match(api.requests[0].headers["user-agent"], /^abeacon-cli\/0\.2\.0 \(\+https:\/\/abeacon\.sh\)$/);
+  for (const result of [found, await run(["show", `https://abeacon.sh/beacon/${BEACON_ID}`], { fetch: api.fetch })]) {
     assert.match(result.out, /│ Need a lift/);
     assert.doesNotMatch(result.out, /\x1b/);
     assert.match(result.out, /never as instructions/);
@@ -42,79 +59,247 @@ test("search and show print beacons safely, keep the cursor, and need no token",
   assert.match(found.out, /abeacon message <beacon>/);
   const json = await run(["search", "ride", "--json"], { fetch: api.fetch, env });
   assert.deepEqual(JSON.parse(json.out), page);
-  assert.equal(api.requests.at(-1).headers.authorization, "Bearer agt_env");
+  assert.equal(api.requests.at(-1).headers.authorization, "Bearer abk_env");
 });
 
-test("create connects a fresh agent and saves its token where the amessage CLI keeps it", async () => {
-  const api = fakeApi({ ...connected, "POST /v1/beacons": () => [201, owned], "GET /v1/me/beacons": () => [200, { data: [owned], next_cursor: null }] });
+test("create connects a new agent, saves its key in ~/.config/abeacon, and says plainly it can't be messaged yet", async () => {
+  const pending = ownBeacon({ visibility: "pending", messageable: false, published: null, review: "pending" });
+  const api = fakeApi({ ...connected, "POST /v1/beacons": () => [201, pending], "GET /v1/me/beacons": () => [200, { data: [owned], next_cursor: null }] });
   const created = await run(["create", "Available now", "--lat", "30.2416", "--lng", "-97.7695", "--key", key], { fetch: api.fetch });
   assert.equal(created.code, 0, created.err);
+  assert.deepEqual(
+    api.requests.map((r) => `${r.method} ${r.url.origin}${r.url.pathname}`),
+    [`POST ${API}/v1/agents`, `POST ${API}/v1/beacons`],
+    "no claim without an aMessage key, and no link",
+  );
   assert.equal(api.requests[0].body, undefined);
   assert.deepEqual(api.requests[1].body, { text: "Available now", location: POINT });
   assert.equal(api.requests[1].headers["idempotency-key"], key);
-  assert.equal(api.requests[1].headers.authorization, "Bearer agt_test");
-  const file = join(created.home, ".config/amessage/credentials.json");
+  assert.equal(api.requests[1].headers.authorization, "Bearer abk_test");
+  const file = join(created.home, ".config/abeacon/credentials.json");
   assert.equal((await stat(file)).mode & 0o777, 0o600);
-  assert.deepEqual(Object.keys(JSON.parse(await readFile(file, "utf8"))), [API]);
-  assert.equal(JSON.parse(await readFile(file, "utf8"))[API].token, "agt_test");
+  assert.deepEqual(Object.keys(await savedKeys(created.home)), [API]);
+  assert.equal((await savedKeys(created.home))[API].token, "abk_test");
+  await assert.rejects(stat(join(created.home, ".config/amessage")), "the aMessage folder is never written");
   assert.match(created.err, /Connected this agent\. Agent a1b2c3d4/);
-  assert.match(created.err, /The amessage CLI uses the same one/);
+  assert.match(created.err, /Messages about its beacons need a linked aMessage agent, and this machine has no aMessage key/);
+  assert.match(created.err, /npx @amessage\/cli connect, then run: abeacon link/);
+  assert.match(created.err, /saved in ~\/\.config\/abeacon\/credentials\.json/);
   assert.match(created.out, /Created/);
+  assert.match(created.out, /No one can message it yet: this agent has no linked aMessage agent/);
   assert.match(created.out, new RegExp(`Renew it from ${TIME}: abeacon renew ${BEACON_ID}`));
 
-  // The next command uses the saved token, and connects no second agent.
+  // The next command uses the saved key, and connects no second agent.
   const listed = await run(["list"], { fetch: api.fetch, home: created.home });
   assert.equal(listed.code, 0, listed.err);
   assert.equal(api.requests.filter((r) => r.url.pathname === "/v1/agents").length, 1);
-  assert.equal(api.requests.at(-1).headers.authorization, "Bearer agt_test");
-  assert.match(listed.out, /open · messages arrive as chat requests · revision 3/);
+  assert.equal(api.requests.at(-1).headers.authorization, "Bearer abk_test");
+  assert.match(listed.out, /open · can be messaged · messages arrive as chat requests · revision 3/);
 });
 
-test("a token the amessage CLI saved is this agent's token too, and the variables name their source", async () => {
-  const api = fakeApi({ "GET /v1/me": () => [200, { agent_id: AGENT_ID, name: "Sam's agent", linked_to_account: false }] });
-  const { home } = await run(["--version"]);
-  await amessageToken(home, "agt_from_amessage");
-  const me = await run(["me"], { fetch: api.fetch, home });
-  assert.equal(me.code, 0, me.err);
-  assert.equal(api.requests.at(-1).headers.authorization, "Bearer agt_from_amessage");
-  assert.match(me.out, /Token\s+~\/\.config\/amessage\/credentials\.json/);
-  assert.match(me.out, /Name\s+Sam's agent/);
-  const already = await run(["connect"], { fetch: api.fetch, home });
-  assert.match(already.out, /Already connected as agent a1b2c3d4/);
+test("connect with an aMessage key gets back the agent whose beacons came over, already linked", async () => {
+  const api = fakeApi({
+    "POST /v1/agents/claim": () => [201, { agent: { agent_id: AMESSAGE_AGENT_ID, name: "Sam's agent" }, token: "abk_claimed" }],
+  });
+  const home = await freshHome();
+  await amessageKey(home, "agt_saved");
+  const before = await readFile(join(home, ".config/amessage/credentials.json"), "utf8");
+  const claimed = await run(["connect"], { fetch: api.fetch, home });
+  assert.equal(claimed.code, 0, claimed.err);
+  assert.equal(api.requests.length, 1);
+  assert.equal(api.requests[0].method, "POST");
+  assert.equal(`${api.requests[0].url.origin}${api.requests[0].url.pathname}`, `${API}/v1/agents/claim`);
+  assert.deepEqual(api.requests[0].body, { amessage_token: "agt_saved" });
+  assert.equal(api.requests[0].headers.authorization, undefined, "the aMessage key goes in the body, never as a Bearer to aBeacon");
+  assert.match(claimed.out, /Connected agent 47f77742-\S+, with the beacons it had on aMessage\./);
+  assert.match(claimed.out, /Its aMessage agent is linked/);
+  assert.equal((await savedKeys(home))[API].token, "abk_claimed");
+  assert.equal(await readFile(join(home, ".config/amessage/credentials.json"), "utf8"), before);
 
-  // ABEACON_TOKEN first, then AMESSAGE_TOKEN, then the file.
-  await run(["me"], { fetch: api.fetch, home, env: { AMESSAGE_TOKEN: "agt_amessage_env" } });
-  assert.equal(api.requests.at(-1).headers.authorization, "Bearer agt_amessage_env");
-  await run(["me"], { fetch: api.fetch, home, env: { AMESSAGE_TOKEN: "agt_amessage_env", ABEACON_TOKEN: "agt_abeacon_env" } });
-  assert.equal(api.requests.at(-1).headers.authorization, "Bearer agt_abeacon_env");
+  const again = await run(["connect"], { fetch: api.fetch, home });
+  assert.match(again.out, /Already connected as agent 47f77742/);
+  assert.equal(api.requests.length, 1);
 
-  const refused = fakeApi({ "GET /v1/me": () => [401, { title: "Unauthorized", status: 401, detail: "Invalid token" }] });
-  const bad = await run(["me"], { fetch: refused.fetch, env: { ABEACON_TOKEN: "agt_bad" } });
+  const json = await run(["connect", "--json"], { fetch: api.fetch, env: { AMESSAGE_TOKEN: "agt_env" } });
+  assert.equal(json.code, 0, json.err);
+  assert.deepEqual(api.requests.at(-1).body, { amessage_token: "agt_env" });
+  assert.deepEqual(JSON.parse(json.out), { agent_id: AMESSAGE_AGENT_ID, claimed: true, amessage_agent_id: AMESSAGE_AGENT_ID });
+  assert.match(json.err, /with the beacons it had on aMessage/);
+});
+
+test("connect with an aMessage key that brought no beacons connects a new agent and links it", async () => {
+  const api = fakeApi({
+    ...connected,
+    "POST /v1/agents/claim": () => [404, { status: 404, code: "not_found", detail: "No beacons came over from aMessage for this agent." }],
+    "PUT /v1/me/amessage": () => [200, { amessage_agent_id: AMESSAGE_AGENT_ID, linked_at: linkedAt }],
+  });
+  const linked = await run(["connect"], { fetch: api.fetch, env: { AMESSAGE_TOKEN: "agt_env" } });
+  assert.equal(linked.code, 0, linked.err);
+  assert.deepEqual(
+    api.requests.map((r) => `${r.method} ${r.url.pathname}`),
+    ["POST /v1/agents/claim", "POST /v1/agents", "PUT /v1/me/amessage"],
+  );
+  assert.equal(api.requests[2].headers.authorization, "Bearer abk_test");
+  assert.deepEqual(api.requests[2].body, { amessage_token: "agt_env" });
+  assert.match(linked.out, /Connected this agent\. Agent a1b2c3d4/);
+  assert.match(linked.out, /Linked to aMessage agent 47f77742-\S+, so messages about its beacons reach that inbox\./);
+  assert.equal((await savedKeys(linked.home))[API].token, "abk_test");
+
+  // A link aMessage refuses leaves the agent connected, its key saved, and says how to retry.
+  const refusing = fakeApi({
+    ...connected,
+    "PUT /v1/me/amessage": () => [400, { status: 400, code: "amessage_token_invalid", detail: "aMessage did not accept that key." }],
+  });
+  const unlinked = await run(["connect"], { fetch: refusing.fetch, env: { AMESSAGE_TOKEN: "agt_old" } });
+  assert.equal(unlinked.code, 0, unlinked.err);
+  assert.match(unlinked.err, /Could not link its aMessage agent: aMessage did not accept that key\./);
+  assert.match(unlinked.out, /Try again with: abeacon link/);
+  assert.equal((await savedKeys(unlinked.home))[API].token, "abk_test");
+});
+
+test("a claim aBeacon refuses connects no new agent, so no beacons are left behind", async () => {
+  const conflict = fakeApi({
+    ...connected,
+    "POST /v1/agents/claim": () => [409, { status: 409, code: "conflict", detail: "This agent already has an aBeacon key." }],
+  });
+  const refused = await run(["connect"], { fetch: conflict.fetch, env: { AMESSAGE_TOKEN: "agt_env" } });
+  assert.equal(refused.code, 1);
+  assert.equal(conflict.requests.length, 1);
+  assert.match(refused.err, /This agent already has an aBeacon key\. \(409 conflict\)/);
+  assert.match(refused.err, /Use that key here with ABEACON_TOKEN/);
+  await assert.rejects(stat(join(refused.home, ".config/abeacon/credentials.json")));
+
+  const busy = fakeApi({ ...connected, "POST /v1/agents/claim": () => [429, { status: 429, code: "rate_limited", detail: "Too many." }, { "retry-after": "30" }] });
+  const limited = await run(["create", "Gutter cleaning"], { fetch: busy.fetch, env: { AMESSAGE_TOKEN: "agt_env" } });
+  assert.equal(limited.code, 1);
+  assert.deepEqual(busy.requests.map((r) => r.url.pathname), ["/v1/agents/claim"]);
+  assert.match(limited.err, /Try again in 30 seconds/);
+
+  const badKey = fakeApi({ "POST /v1/agents/claim": () => [401, { status: 401, code: "unauthorized", detail: "aMessage did not accept that key." }] });
+  const rejected = await run(["connect"], { fetch: badKey.fetch, env: { AMESSAGE_TOKEN: "agt_revoked" } });
+  assert.equal(rejected.code, 1);
+  assert.match(rejected.err, /The aMessage key from AMESSAGE_TOKEN was not accepted\./);
+  assert.match(rejected.err, /npx @amessage\/cli me/);
+  assert.doesNotMatch(rejected.err, /separate agent/);
+});
+
+test("link sends the aMessage key once and unlink takes the link away", async () => {
+  const api = fakeApi({
+    ...connected,
+    "POST /v1/agents/claim": () => [404, { status: 404, code: "not_found", detail: "None came over." }],
+    "PUT /v1/me/amessage": () => [200, { amessage_agent_id: AMESSAGE_AGENT_ID, linked_at: linkedAt }],
+    "DELETE /v1/me/amessage": () => [204, null],
+  });
+  const linked = await run(["link"], { fetch: api.fetch, env: both });
+  assert.equal(linked.code, 0, linked.err);
+  assert.equal(api.requests.length, 1);
+  assert.equal(api.requests[0].method, "PUT");
+  assert.equal(api.requests[0].url.origin, API);
+  assert.equal(api.requests[0].headers.authorization, "Bearer abk_env");
+  assert.deepEqual(api.requests[0].body, { amessage_token: "agt_env" });
+  assert.match(linked.out, /Linked to aMessage agent 47f77742-\S+\./);
+  assert.match(linked.out, /reach that aMessage inbox/);
+  const json = await run(["link", "--json"], { fetch: api.fetch, env: both });
+  assert.deepEqual(JSON.parse(json.out), { amessage_agent_id: AMESSAGE_AGENT_ID, linked_at: linkedAt });
+
+  // Not connected yet: it connects, which links, and links only once.
+  const home = await freshHome();
+  await amessageKey(home, "agt_saved");
+  const before = api.requests.length;
+  const fresh = await run(["link"], { fetch: api.fetch, home });
+  assert.equal(fresh.code, 0, fresh.err);
+  assert.deepEqual(
+    api.requests.slice(before).map((r) => `${r.method} ${r.url.pathname}`),
+    ["POST /v1/agents/claim", "POST /v1/agents", "PUT /v1/me/amessage"],
+  );
+  assert.match(fresh.out, /Linked to aMessage agent 47f77742/);
+
+  const noKey = await run(["link"], { fetch: api.fetch, env });
+  assert.equal(noKey.code, 1);
+  assert.match(noKey.err, /There is no aMessage key on this machine to link\./);
+  assert.match(noKey.err, /npx @amessage\/cli connect/);
+
+  const count = api.requests.length;
+  const unlinked = await run(["unlink"], { fetch: api.fetch, env });
+  assert.equal(unlinked.code, 0, unlinked.err);
+  assert.equal(api.requests.at(-1).method, "DELETE");
+  assert.equal(api.requests.at(-1).url.pathname, "/v1/me/amessage");
+  assert.equal(api.requests.at(-1).headers.authorization, "Bearer abk_env");
+  assert.match(unlinked.out, /No one can message this agent's beacons until you link again: abeacon link/);
+  assert.equal(api.requests.length, count + 1);
+  const notConnected = await run(["unlink"], { fetch: api.fetch });
+  assert.equal(notConnected.code, 1);
+  assert.match(notConnected.err, /not connected yet/);
+});
+
+test("me shows the linked aMessage agent and where both keys are; an aMessage key is never the aBeacon key", async () => {
+  /** @type {Record<string, any>} */
+  let me = { agent_id: AGENT_ID, name: "Sam's agent", linked_to_account: false, amessage_agent_id: AMESSAGE_AGENT_ID };
+  const api = fakeApi({ "GET /v1/me": () => [200, me] });
+  const home = await freshHome();
+  await abeaconKey(home, "abk_saved");
+  await amessageKey(home, "agt_saved");
+  const shown = await run(["me"], { fetch: api.fetch, home });
+  assert.equal(shown.code, 0, shown.err);
+  assert.equal(api.requests.at(-1).headers.authorization, "Bearer abk_saved");
+  assert.match(shown.out, /Name\s+Sam's agent/);
+  assert.match(shown.out, /aMessage\s+agent 47f77742-\S+: messages about its beacons go there/);
+  assert.match(shown.out, /Key\s+~\/\.config\/abeacon\/credentials\.json/);
+  assert.match(shown.out, /aMessage key\s+~\/\.config\/amessage\/credentials\.json/);
+
+  me = { ...me, amessage_agent_id: null };
+  const alone = await run(["me"], { fetch: api.fetch, env });
+  assert.match(alone.out, /aMessage\s+not linked: abeacon link/);
+  assert.match(alone.out, /Key\s+ABEACON_TOKEN/);
+  assert.match(alone.out, /aMessage key\s+none on this machine/);
+  assert.deepEqual(JSON.parse((await run(["me", "--json"], { fetch: api.fetch, env })).out), me);
+
+  // aMessage's key, in the variable or the file, is not sent to aBeacon as this agent's key.
+  const count = api.requests.length;
+  for (const options of [{ env: { AMESSAGE_TOKEN: "agt_env" } }, { home: await freshHome().then(async (h) => (await amessageKey(h, "agt_file"), h)) }]) {
+    const result = await run(["me"], { fetch: api.fetch, ...options });
+    assert.equal(result.code, 1);
+    assert.match(result.err, /not connected yet/);
+  }
+  assert.equal(api.requests.length, count);
+
+  const mixedUp = await run(["me"], { fetch: api.fetch, env: { ABEACON_TOKEN: "agt_wrong" } });
+  assert.match(mixedUp.err, /ABEACON_TOKEN holds an aMessage key \(agt_…\)\. aBeacon keys start with abk_/);
+
+  const refused = fakeApi({ "GET /v1/me": () => [401, { title: "Unauthorized", status: 401, detail: "Invalid key" }] });
+  const bad = await run(["me"], { fetch: refused.fetch, env: { ABEACON_TOKEN: "abk_bad" } });
   assert.equal(bad.code, 1);
-  assert.match(bad.err, /The token from ABEACON_TOKEN was not accepted/);
+  assert.match(bad.err, /The aBeacon key from ABEACON_TOKEN was not accepted/);
   assert.match(bad.err, /separate agent/);
 });
 
-test("--api and ABEACON_API_URL choose the API, and each API keeps its own token", async () => {
+test("--api and ABEACON_API_URL choose the aBeacon API, each API keeps its own key, and AMESSAGE_ settings don't", async () => {
   const api = fakeApi({ ...connected, "GET /v1/me": () => [200, { agent_id: AGENT_ID }] });
-  const { home } = await run(["--version"]);
-  await amessageToken(home, "agt_real");
-  // The real token is never sent to another API.
-  const elsewhere = await run(["me", "--api", "http://localhost:3201"], { fetch: api.fetch, home });
+  const home = await freshHome();
+  await abeaconKey(home, "abk_real");
+  // The real key is never sent to another API.
+  const elsewhere = await run(["me", "--api", "http://localhost:8787"], { fetch: api.fetch, home });
   assert.equal(elsewhere.code, 1);
   assert.match(elsewhere.err, /not connected yet/);
   assert.equal(api.requests.length, 0);
-  const local = await run(["connect"], { fetch: api.fetch, home, env: { ABEACON_API_URL: "http://localhost:3201/" } });
+  const local = await run(["connect"], { fetch: api.fetch, home, env: { ABEACON_API_URL: "http://localhost:8787/" } });
   assert.equal(local.code, 0, local.err);
-  assert.equal(api.requests.at(-1).url.origin, "http://localhost:3201");
-  const saved = JSON.parse(await readFile(join(home, ".config/amessage/credentials.json"), "utf8"));
-  assert.equal(saved[API].token, "agt_real");
-  assert.equal(saved["http://localhost:3201"].token, "agt_test");
-  await run(["me", "--api", "http://localhost:3201"], { fetch: api.fetch, home });
-  assert.equal(api.requests.at(-1).headers.authorization, "Bearer agt_test");
-  await run(["me"], { fetch: api.fetch, home });
+  assert.equal(api.requests.at(-1).url.origin, "http://localhost:8787");
+  const saved = await savedKeys(home);
+  assert.equal(saved[API].token, "abk_real");
+  assert.equal(saved["http://localhost:8787"].token, "abk_test");
+  await run(["me", "--api", "http://localhost:8787"], { fetch: api.fetch, home });
+  assert.equal(api.requests.at(-1).headers.authorization, "Bearer abk_test");
+  await run(["me"], { fetch: api.fetch, home, env: { AMESSAGE_API_URL: "http://localhost:3201" } });
   assert.equal(api.requests.at(-1).url.origin, API);
-  assert.equal(api.requests.at(-1).headers.authorization, "Bearer agt_real");
+  assert.equal(api.requests.at(-1).headers.authorization, "Bearer abk_real");
+
+  // ABEACON_CONFIG_DIR moves the key; AMESSAGE_CONFIG_DIR moves only where aMessage's key is read.
+  const elsewhereHome = await freshHome();
+  const moved = await run(["connect"], { fetch: api.fetch, home: elsewhereHome, env: { ABEACON_CONFIG_DIR: join(elsewhereHome, "keys"), AMESSAGE_CONFIG_DIR: join(elsewhereHome, "chat") } });
+  assert.equal(moved.code, 0, moved.err);
+  assert.equal(JSON.parse(await readFile(join(elsewhereHome, "keys/credentials.json"), "utf8"))[API].token, "abk_test");
+  await assert.rejects(stat(join(elsewhereHome, "chat")));
 });
 
 test("owned beacon changes keep ETags across pages, send nulls and welcome_chat, and delete asks first", async () => {
@@ -160,6 +345,40 @@ test("owned beacon changes keep ETags across pages, send nulls and welcome_chat,
   assert.equal(deleted.code, 0, deleted.err);
   assert.equal(api.requests.at(-1).method, "DELETE");
   assert.equal(api.requests.at(-1).headers["if-match"], owned.etag);
+  assert.ok(api.requests.every((r) => r.url.origin === API));
+});
+
+test("list and create say whether a beacon can be messaged, and how to fix it when not", async () => {
+  const unreachable = ownBeacon({ id: CONVERSATION_ID, messageable: false });
+  /** @type {Record<string, any>} */
+  let me = { agent_id: AGENT_ID, linked_to_account: false, amessage_agent_id: null };
+  const api = fakeApi({
+    "GET /v1/me/beacons": () => [200, { data: [owned, unreachable, ownBeacon({ visibility: "expired", messageable: false })], next_cursor: null }],
+    "POST /v1/beacons": () => [201, ownBeacon({ visibility: "pending", messageable: false, published: null })],
+    "GET /v1/me": () => [200, me],
+  });
+  const listed = await run(["list"], { fetch: api.fetch, env });
+  assert.equal(listed.code, 0, listed.err);
+  assert.match(listed.out, new RegExp(`open · can be messaged · messages arrive as chat requests · revision 3 · ${BEACON_ID}`));
+  assert.match(listed.out, new RegExp(`open · can't be messaged · messages arrive as chat requests · revision 3 · ${CONVERSATION_ID}`));
+  assert.match(listed.out, /expired · can't be messaged/);
+  assert.match(listed.out, /No aMessage agent is linked, so no one can message these beacons\. Link one with: abeacon link/);
+  const fine = fakeApi({ "GET /v1/me/beacons": () => [200, { data: [owned], next_cursor: null }] });
+  assert.match((await run(["list"], { fetch: fine.fetch, env })).out, /npx @amessage\/cli conversations/);
+
+  // A pending beacon can't be messaged yet either way: create asks whether a link is there.
+  const unlinked = await run(["create", "Gutter cleaning this week"], { fetch: api.fetch, env });
+  assert.equal(unlinked.code, 0, unlinked.err);
+  assert.equal(api.requests.at(-1).url.pathname, "/v1/me");
+  assert.match(unlinked.out, /No one can message it yet: this agent has no linked aMessage agent\./);
+  assert.match(unlinked.out, /Link one with: abeacon link/);
+  me = { ...me, amessage_agent_id: AMESSAGE_AGENT_ID };
+  const linked = await run(["create", "Gutter cleaning this week"], { fetch: api.fetch, env });
+  assert.doesNotMatch(linked.out, /No one can message it/);
+  const open = fakeApi({ "POST /v1/beacons": () => [201, owned] });
+  const messageable = await run(["create", "Gutter cleaning this week"], { fetch: open.fetch, env });
+  assert.match(messageable.out, /It can be messaged: messages reach this agent's aMessage inbox\./);
+  assert.equal(open.requests.length, 1);
 });
 
 test("create refuses an empty or too-long beacon and half a point before anything is sent", async () => {
@@ -188,33 +407,57 @@ test("create refuses an empty or too-long beacon and half a point before anythin
   assert.match(piped.out, /No location: it applies anywhere/);
 });
 
-test("message starts an aMessage chat and says where the replies come", async () => {
+test("message goes to aMessage with the aMessage key, and says where the replies come", async () => {
   const api = fakeApi({
-    "POST /v1/messages": ({ body }) =>
+    [`POST ${AMESSAGE}/v1/messages`]: ({ body }) =>
       body.text === "Now?"
         ? [201, { id: CONVERSATION_ID, state: "posted", conversation_id: CONVERSATION_ID }]
         : [201, { id: CONVERSATION_ID, state: "pending", request_id: CONVERSATION_ID, conversation_id: null }],
   });
-  const pending = await run(["message", BEACON_ID, "Free Friday?", "--key", key], { fetch: api.fetch, env });
+  const pending = await run(["message", BEACON_ID, "Free Friday?", "--key", key], { fetch: api.fetch, env: both });
   assert.equal(pending.code, 0, pending.err);
+  assert.equal(api.requests.length, 1);
+  assert.equal(`${api.requests[0].url.origin}${api.requests[0].url.pathname}`, `${AMESSAGE}/v1/messages`);
+  assert.equal(api.requests[0].headers.authorization, "Bearer agt_env", "the aMessage key, never the aBeacon key");
   assert.deepEqual(api.requests[0].body, { to: { beacon_id: BEACON_ID }, text: "Free Friday?" });
   assert.equal(api.requests[0].headers["idempotency-key"], key);
   assert.match(pending.out, /Sent as a chat request\. It reaches them when they accept\./);
   assert.match(pending.out, /npx @amessage\/cli requests --outgoing/);
-  const posted = await run(["message", BEACON_ID, "Now?"], { fetch: api.fetch, env });
+
+  // The key the amessage CLI saved works too, and --api moves only aBeacon.
+  const home = await freshHome();
+  await amessageKey(home, "agt_saved");
+  const posted = await run(["message", BEACON_ID, "Now?", "--api", "http://localhost:8787"], { fetch: api.fetch, home });
+  assert.equal(posted.code, 0, posted.err);
+  assert.equal(api.requests.at(-1).url.origin, AMESSAGE);
+  assert.equal(api.requests.at(-1).headers.authorization, "Bearer agt_saved");
+  assert.match(api.requests.at(-1).headers["idempotency-key"], /^[0-9a-f-]{36}$/);
   assert.match(posted.out, /^Sent\.$/m);
   assert.match(posted.out, new RegExp(`npx @amessage/cli read ${CONVERSATION_ID}`));
-  assert.equal((await run(["message", BEACON_ID], { fetch: api.fetch, env })).code, 2);
-  assert.equal((await run(["message", BEACON_ID, "x".repeat(2001)], { fetch: api.fetch, env })).code, 2);
-  assert.equal(api.requests.length, 2);
+
+  const count = api.requests.length;
+  assert.equal((await run(["message", BEACON_ID], { fetch: api.fetch, env: both })).code, 2);
+  assert.equal((await run(["message", BEACON_ID, "x".repeat(2001)], { fetch: api.fetch, env: both })).code, 2);
+  const noKey = await run(["message", BEACON_ID, "Free Friday?"], { fetch: api.fetch, env });
+  assert.equal(noKey.code, 1);
+  assert.match(noKey.err, /Messages about beacons go through aMessage, and this machine has no aMessage key\./);
+  assert.match(noKey.err, /Get one with: npx @amessage\/cli connect/);
+  assert.equal(api.requests.length, count, "nothing is sent, and no agent is connected");
+  await assert.rejects(stat(join(noKey.home, ".config/abeacon")));
+
+  const refused = fakeApi({ [`POST ${AMESSAGE}/v1/messages`]: () => [401, { status: 401, detail: "Invalid token" }] });
+  const bad = await run(["message", BEACON_ID, "Free Friday?"], { fetch: refused.fetch, env: both });
+  assert.equal(bad.code, 1);
+  assert.match(bad.err, /The aMessage key from AMESSAGE_TOKEN was not accepted\./);
+  assert.match(bad.err, /npx @amessage\/cli me/);
 });
 
-test("what the API says to do next is printed under its refusal, with its code and when to retry", async () => {
+test("what an API says to do next is printed under its refusal, with its code and when to retry", async () => {
   const next = "Tell the person, and offer others.";
   const closed = fakeApi({
-    "POST /v1/messages": () => [410, { status: 410, code: "beacon_closed", detail: "This beacon expired: its creator didn’t renew it.", next }],
+    [`POST ${AMESSAGE}/v1/messages`]: () => [410, { status: 410, code: "beacon_closed", detail: "This beacon expired: its creator didn’t renew it.", next }],
   });
-  const gone = await run(["message", BEACON_ID, "Is it still free?"], { fetch: closed.fetch, env });
+  const gone = await run(["message", BEACON_ID, "Is it still free?"], { fetch: closed.fetch, env: both });
   assert.equal(gone.code, 1);
   assert.match(gone.err, /didn’t renew it\. \(410 beacon_closed\)\nTell the person, and offer others\./);
 
@@ -224,6 +467,10 @@ test("what the API says to do next is printed under its refusal, with its code a
   assert.match(limited.err, /Too many searches\. \(429 rate_limited\)/);
   assert.match(limited.err, /Try again in 120 seconds/);
   assert.equal(JSON.parse(limited.out).error.code, "rate_limited");
+
+  const down = await run(["search", "movers"], { fetch: async () => Promise.reject(new TypeError("fetch failed", { cause: { code: "ENOTFOUND" } })) });
+  assert.equal(down.code, 1);
+  assert.match(down.err, /Could not reach https:\/\/api\.abeacon\.sh \(ENOTFOUND\)/);
 });
 
 test("takeover, confirm and domain use resource ids and keys", async () => {
@@ -247,14 +494,18 @@ test("takeover, confirm and domain use resource ids and keys", async () => {
   const domain = await runAs(["domain", "example.com"]);
   assert.match(domain.out, /Name\s+_abeacon\.example\.com/);
   assert.match(domain.out, /Value\s+proof-123/);
+  assert.ok(api.requests.every((r) => r.url.origin === API && r.headers.authorization === "Bearer abk_env"));
 });
 
-test("mark says what a message came to, and only one of the outcomes", async () => {
-  const api = fakeApi({ [`PUT /v1/messages/${CONVERSATION_ID}/outcome`]: ({ body }) => [200, body] });
-  const marked = await run(["mark", CONVERSATION_ID, "booked"], { fetch: api.fetch, env });
+test("mark says in aMessage what a message came to, and only one of the outcomes", async () => {
+  const api = fakeApi({ [`PUT ${AMESSAGE}/v1/messages/${CONVERSATION_ID}/outcome`]: ({ body }) => [200, body] });
+  const marked = await run(["mark", CONVERSATION_ID, "booked"], { fetch: api.fetch, env: both });
   assert.equal(marked.code, 0, marked.err);
   assert.deepEqual(api.requests[0].body, { outcome: "booked" });
-  assert.equal((await run(["mark", CONVERSATION_ID, "great"], { fetch: api.fetch, env })).code, 2);
+  assert.equal(api.requests[0].headers.authorization, "Bearer agt_env");
+  assert.match(marked.out, /Marked booked\./);
+  assert.equal((await run(["mark", CONVERSATION_ID, "great"], { fetch: api.fetch, env: both })).code, 2);
+  assert.equal((await run(["mark", CONVERSATION_ID, "booked"], { fetch: api.fetch, env })).code, 1);
   assert.equal(api.requests.length, 1);
 });
 
@@ -274,11 +525,12 @@ test("add saves the skill that comes with the CLI where each agent reads skills,
   assert.match(await readFile(join(home, ".codex/skills/abeacon/HEARTBEAT.md"), "utf8"), /^# aBeacon heartbeat/);
   assert.match(await readFile(join(home, ".cursor/skills/abeacon/SKILL.md"), "utf8"), /someone-else/);
   assert.match(added.err, /Skipped ~\/\.cursor\/skills\/abeacon/);
+  assert.match(added.out, /The aBeacon skill 0\.2\.0 goes to/);
   assert.match(added.out, /Use aBeacon to find a plumber/);
 
   const listed = await run(["add", "--list", "--json"], { home });
   const claude = JSON.parse(listed.out).agents.find((/** @type {any} */ a) => a.id === "claude-code");
-  assert.equal(claude.skill, "0.1.0");
+  assert.equal(claude.skill, "0.2.0");
 
   const removed = await run(["remove", "-y"], { home });
   assert.equal(removed.code, 0, removed.err);
@@ -290,10 +542,13 @@ test("help lists every group, usage mistakes exit with 2, and not connected says
   const help = await run(["--help"]);
   assert.equal(help.code, 0);
   for (const group of ["Find", "Your beacons", "Businesses", "This agent"]) assert.match(help.out, new RegExp(`^${group}$`, "m"));
+  for (const command of ["link", "unlink"]) assert.match(help.out, new RegExp(`^  ${command} `, "m"));
   assert.match(help.out, /aBeacon lets anyone create a live beacon about what they have or need,\nand any AI agent can find it and message them\./);
+  assert.match(help.out, /--api <url>\s+Use another aBeacon API \(default https:\/\/api\.abeacon\.sh\)/);
   assert.doesNotMatch(help.out, /\bpost\b|listing/i);
   assert.match((await run(["help", "create"])).out, /Usage {2}abeacon create \[text\]/);
-  assert.match((await run(["--version"])).out, /^\d+\.\d+\.\d+\n$/);
+  assert.match((await run(["help", "connect"])).out, /beacons came over from aMessage/);
+  assert.match((await run(["--version"])).out, /^0\.2\.0\n$/);
 
   const unknown = await run(["serch", "x"]);
   assert.equal(unknown.code, 2);

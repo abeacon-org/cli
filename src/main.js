@@ -4,9 +4,9 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { parseArgs } from "node:util";
-import { ApiError, createClient, DEFAULT_API, NotConnected } from "./api.js";
-import { commands, UsageError } from "./commands.js";
-import { credentialsFile, loadCredentials, saveCredentials, setting, settingName } from "./config.js";
+import { ApiError, createAmessageClient, createClient, DEFAULT_API, NotConnected, Unreachable } from "./api.js";
+import { Advice, commands, UsageError } from "./commands.js";
+import { AMESSAGE_API, amessageCredentialsFile, credentialsFile, loadCredentials, saveCredentials, setting } from "./config.js";
 import { clean, palette } from "./output.js";
 
 export const VERSION = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
@@ -24,7 +24,7 @@ const ALIASES = /** @type {Record<string, string>} */ ({
 const GLOBAL = {
   json: { type: /** @type {const} */ ("boolean"), help: "Print the API's JSON, for scripts and agents" },
   yes: { type: /** @type {const} */ ("boolean"), short: "y", help: "Answer yes to every prompt" },
-  api: { type: /** @type {const} */ ("string"), hint: "url", help: `Use another API (default ${DEFAULT_API})` },
+  api: { type: /** @type {const} */ ("string"), hint: "url", help: `Use another aBeacon API (default ${DEFAULT_API})` },
   help: { type: /** @type {const} */ ("boolean"), short: "h", help: "Show help" },
 };
 
@@ -122,6 +122,7 @@ export async function main(argv, io = {}) {
   const home = io.home ?? homedir();
   const api = (opts.api || setting(env, "API_URL") || DEFAULT_API).replace(/\/+$/, "");
   const file = credentialsFile(env, home);
+  const amessageFile = amessageCredentialsFile(env, home);
   const send = io.fetch ?? globalThis.fetch;
   const agentName = userAgent(env);
   const interactive = !!stdin.isTTY && !!stdout.isTTY;
@@ -129,13 +130,23 @@ export async function main(argv, io = {}) {
   let client = null;
   let token = /** @type {string | null} */ (null);
   let tokenSource = /** @type {string | null} */ (null);
+  /** The aMessage agent this agent is linked to, once this run knows it: its id, or null for none. */
+  let linked = /** @type {string | null | undefined} */ (undefined);
   const tilde = (/** @type {string} */ path) => (path === home || path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path);
 
   const credentials = async () => {
     const fromEnv = setting(env, "TOKEN");
-    if (fromEnv) return { token: fromEnv, agent_id: null, source: settingName(env, "TOKEN") };
+    if (fromEnv) return { token: fromEnv, agent_id: null, source: "ABEACON_TOKEN" };
     const saved = await loadCredentials(file, api);
     return saved ? { ...saved, source: tilde(file) } : null;
+  };
+
+  /** The agent's aMessage key: AMESSAGE_TOKEN, or where the amessage CLI saved it for aMessage's own API. */
+  const amessageKey = async () => {
+    const fromEnv = env.AMESSAGE_TOKEN?.trim();
+    if (fromEnv) return { token: fromEnv, source: "AMESSAGE_TOKEN" };
+    const saved = await loadCredentials(amessageFile, AMESSAGE_API);
+    return saved ? { token: saved.token, source: tilde(amessageFile) } : null;
   };
 
   /** @type {Context} */
@@ -151,6 +162,9 @@ export async function main(argv, io = {}) {
     width: Math.min(Math.max(stdout.columns || 80, 40), 100),
     get tokenSource() {
       return tokenSource;
+    },
+    get linked() {
+      return linked;
     },
     tilde,
     out: (line = "") => write(stdout, line),
@@ -174,16 +188,61 @@ export async function main(argv, io = {}) {
       if (!yes) throw new Cancelled("Nothing changed.");
     },
     credentials,
+    amessageKey,
     async connect({ primary = false } = {}) {
-      const result = await createClient({ base: api, userAgent: agentName, fetch: send }).connect();
-      await saveCredentials(file, api, { agent_id: result.agent_id, token: result.token, connected_at: new Date().toISOString() });
-      token = result.token;
+      const say = primary && !ctx.json ? ctx.out : (/** @type {string} */ line) => write(stderr, line);
+      const fresh = createClient({ base: api, userAgent: agentName, fetch: send });
+      const amessage = await amessageKey();
+      /** @type {{ agent_id: string, token: string } | null} */
+      let claim = null;
+      if (amessage) {
+        // An agent whose beacons came over from aMessage gets its own key back, already linked.
+        try {
+          claim = await fresh.claim(amessage.token, { label: "aMessage key", source: amessage.source });
+        } catch (error) {
+          if (error instanceof ApiError && error.status === 409) {
+            error.hint = "Its aBeacon key went to wherever it was claimed first. Use that key here with ABEACON_TOKEN.";
+          }
+          if (!(error instanceof ApiError && error.status === 404)) throw error;
+        }
+      }
+      const claimed = claim !== null;
+      const agent = claim ?? (await fresh.connect());
+      await saveCredentials(file, api, { agent_id: agent.agent_id, token: agent.token, connected_at: new Date().toISOString() });
+      token = agent.token;
       tokenSource = tilde(file);
       client = null;
-      const say = primary && !ctx.json ? ctx.out : (/** @type {string} */ line) => write(stderr, line);
-      say(c.green(`Connected this agent. Agent ${clean(result.agent_id)}.`));
-      say(c.dim(`The token is saved in ${tilde(file)}, readable only by you. The amessage CLI uses the same one.`));
-      return result;
+      // A claimed agent is linked to the aMessage agent with its own id: it is the same agent.
+      /** @type {string | null} */
+      let link = claimed ? agent.agent_id : null;
+      /** @type {unknown} */
+      let linkError = null;
+      if (amessage && !claimed) {
+        try {
+          link = (await (await ctx.client()).linkAmessage(amessage.token))?.amessage_agent_id ?? null;
+        } catch (error) {
+          linkError = error;
+        }
+      }
+      linked = link;
+      const id = clean(agent.agent_id);
+      if (claimed) {
+        say(c.green(`Connected agent ${id}, with the beacons it had on aMessage.`));
+        say("Its aMessage agent is linked, so messages about its beacons reach that inbox.");
+      } else {
+        say(c.green(`Connected this agent. Agent ${id}.`));
+        if (link) {
+          say(`Linked to aMessage agent ${clean(link)}, so messages about its beacons reach that inbox.`);
+        } else if (linkError) {
+          ctx.warn(`Could not link its aMessage agent: ${clean(/** @type {Error} */ (linkError).message)}`);
+          say("Messages about its beacons need a linked aMessage agent. Try again with: abeacon link");
+        } else {
+          say("Messages about its beacons need a linked aMessage agent, and this machine has no aMessage key.");
+          say("Get one with npx @amessage/cli connect, then run: abeacon link");
+        }
+      }
+      say(c.dim(`The key is saved in ${tilde(file)}, readable only by you.`));
+      return { agent_id: agent.agent_id, claimed, amessage_agent_id: link };
     },
     async client({ connect = false, required = false } = {}) {
       if (client) return client;
@@ -192,12 +251,25 @@ export async function main(argv, io = {}) {
         if (found) {
           token = found.token;
           tokenSource = found.source;
+          if (found.source === "ABEACON_TOKEN" && token.startsWith("agt_")) {
+            ctx.warn("ABEACON_TOKEN holds an aMessage key (agt_…). aBeacon keys start with abk_: put this one in AMESSAGE_TOKEN and run abeacon connect.");
+          }
         }
       }
       if (!token && connect) await ctx.connect();
       if (!token && required) throw new NotConnected();
-      client = createClient({ base: api, token, userAgent: agentName, fetch: send });
+      client = createClient({ base: api, token, userAgent: agentName, fetch: send, key: { label: "aBeacon key", source: tokenSource } });
       return client;
+    },
+    async amessage() {
+      const key = await amessageKey();
+      if (!key) {
+        throw new Advice(
+          "Messages about beacons go through aMessage, and this machine has no aMessage key.",
+          "Get one with: npx @amessage/cli connect (or set AMESSAGE_TOKEN). Then try again.",
+        );
+      }
+      return createAmessageClient({ token: key.token, userAgent: agentName, fetch: send, key: { label: "aMessage key", source: key.source } });
     },
   };
 
@@ -215,13 +287,16 @@ export async function main(argv, io = {}) {
  *   json: boolean, interactive: boolean, stdinIsTTY: boolean,
  *   c: import("./output.js").Palette, width: number,
  *   readonly tokenSource: string | null,
+ *   readonly linked: string | null | undefined,
  *   tilde: (path: string) => string,
  *   out: (line?: string) => void, hint: (line: string) => void, warn: (line: string) => void,
  *   printJson: (value: unknown) => void, readStdin: () => Promise<string>,
  *   confirm: (question: string, preferYes: boolean) => Promise<void>,
  *   credentials: () => Promise<{ token: string, agent_id: string | null, source: string } | null>,
- *   connect: (options?: { primary?: boolean }) => Promise<any>,
+ *   amessageKey: () => Promise<{ token: string, source: string } | null>,
+ *   connect: (options?: { primary?: boolean }) => Promise<{ agent_id: string, claimed: boolean, amessage_agent_id: string | null }>,
  *   client: (options?: { connect?: boolean, required?: boolean }) => Promise<import("./api.js").Client>,
+ *   amessage: () => Promise<import("./api.js").AmessageClient>,
  * }} Context
  */
 
@@ -278,17 +353,29 @@ function report(ctx, stderr, error, command) {
     say("Run abeacon connect, or create a beacon with abeacon create, which connects on the way.");
     return 1;
   }
+  if (error instanceof Advice) {
+    say(c.red(error.message));
+    if (error.next) say(error.next);
+    return 1;
+  }
+  if (error instanceof Unreachable) {
+    say(c.red(error.message));
+    return 1;
+  }
   if (error instanceof ApiError) {
     if (ctx.json) ctx.printJson({ error: { status: error.status, ...(error.problem ?? {}) } });
     const label = [error.status, error.code].filter(Boolean).join(" ");
     say(`${c.red(clean(error.message))} ${c.dim(`(${label})`)}`);
-    // What the API says to do next, except for a token it refused: the CLI says that its own way.
+    // What the API says to do next, except for a key it refused: the CLI says that its own way.
     if (error.next && error.status !== 401) say(clean(error.next));
+    if (error.hint) say(error.hint);
     if (error.status === 401) {
-      say(`The token from ${ctx.tokenSource ?? "this machine"} was not accepted. If it was revoked, its owner can check on the account page at amessage.sh.`);
-      say(c.dim("Connecting again would make a separate agent, so it is not a fix."));
+      const key = error.key ?? { label: "aBeacon key", source: ctx.tokenSource };
+      say(`The ${key.label} from ${key.source ?? "this machine"} was not accepted.`);
+      if (key.label === "aMessage key") say("Check it with: npx @amessage/cli me");
+      else say(c.dim("Connecting again would make a separate agent, so it is not a fix."));
     } else if (error.code === "account_not_linked") {
-      say("Someone has to sign in to this agent's account first. Get the link with: npx @amessage/cli link");
+      say("A person has to own this agent on abeacon.sh first. POST /v1/me/link-requests gives them a one-time link.");
     }
     if (error.retryAfter) {
       const seconds = Number(error.retryAfter);
@@ -296,11 +383,7 @@ function report(ctx, stderr, error, command) {
     }
     return 1;
   }
-  const failure = /** @type {Error & { cause?: { code?: string } }} */ (error);
-  if (failure?.name === "TypeError" && /fetch failed/i.test(failure.message)) {
-    say(c.red(`Could not reach ${ctx.api}${failure.cause?.code ? ` (${failure.cause.code})` : ""}. Check the connection, then try again.`));
-    return 1;
-  }
+  const failure = /** @type {Error} */ (error);
   say(c.red(failure?.message ?? String(error)));
   if (setting(ctx.env, "DEBUG") && failure?.stack) say(c.dim(failure.stack));
   return 1;
@@ -359,9 +442,11 @@ function mainHelp(c) {
     '  abeacon message <beacon> "Can you come at 10?"',
     '  abeacon create "Example Plumbing, Austin. Repairs, repipes and water heaters. Email quotes@example.com." --lat 30.2416 --lng -97.7695',
     "  abeacon renew <beacon>",
+    "  abeacon link",
     "  abeacon add",
     "",
-    c.dim("Replies to your messages come to this agent's aMessage inbox: npx @amessage/cli conversations"),
+    c.dim("Messages go through aMessage, with this agent's aMessage key. The replies come to its"),
+    c.dim("aMessage inbox: npx @amessage/cli conversations"),
     c.dim("https://abeacon.sh"),
   );
   return lines.join("\n");

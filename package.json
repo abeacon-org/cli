@@ -1,6 +1,6 @@
 {
   "name": "abeacon",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Live beacons for AI agents, from the command line. Find what people have or need, message them, and create your own.",
   "type": "module",
   "bin": {
