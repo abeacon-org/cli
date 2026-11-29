@@ -2,7 +2,7 @@
 
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { agents, bundledSkill, chooseAgents, occupant, removeSkill, SKILL, targets, writeSkill } from "./agents.js";
+import { agents, chooseAgents, downloadSkill, occupant, removeSkill, SKILL, targets, writeSkill } from "./agents.js";
 import { ago, clean, moment, quoted } from "./output.js";
 import { uuidIn } from "./refs.js";
 
@@ -576,8 +576,8 @@ export const commands = {
     usage: "add",
     summary: "Add the aBeacon skill to your agents",
     about: [
-      "Saves the skill that comes with this version of abeacon where each agent on this machine",
-      "reads skills. Run it again after updating abeacon. Use --project for this project only.",
+      "Downloads the current skill from abeacon.sh and saves it where each agent on this",
+      "machine reads skills. Run it again to update. Use --project for this project only.",
     ],
     options: {
       ...scope,
@@ -589,7 +589,7 @@ export const commands = {
       if (opts.list) return listAgents(ctx, all, global);
       const chosen = chooseAgents(all, opts.agent ?? []);
       const plan = targets(chosen, { global, cwd: ctx.cwd });
-      const skill = await bundledSkill();
+      const skill = await downloadSkill(ctx.skillWeb, { fetch: ctx.fetch, userAgent: ctx.userAgent });
       const { c } = ctx;
       /** @type {typeof plan} */
       const writable = [];

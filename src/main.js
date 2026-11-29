@@ -4,7 +4,7 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { parseArgs } from "node:util";
-import { ApiError, createAmessageClient, createClient, DEFAULT_API, NotConnected, Unreachable } from "./api.js";
+import { ApiError, createAmessageClient, createClient, DEFAULT_API, DEFAULT_WEB, NotConnected, Unreachable } from "./api.js";
 import { Advice, commands, UsageError } from "./commands.js";
 import { AMESSAGE_API, amessageCredentialsFile, credentialsFile, loadCredentials, saveCredentials, setting } from "./config.js";
 import { clean, palette } from "./output.js";
@@ -154,12 +154,15 @@ export async function main(argv, io = {}) {
     env,
     cwd: io.cwd ?? process.cwd(),
     home,
+    fetch: send,
     api,
+    skillWeb: DEFAULT_WEB,
     json: !!opts.json,
     interactive,
     stdinIsTTY: !!stdin.isTTY,
     c,
     width: Math.min(Math.max(stdout.columns || 80, 40), 100),
+    userAgent: agentName,
     get tokenSource() {
       return tokenSource;
     },
@@ -283,9 +286,9 @@ export async function main(argv, io = {}) {
 
 /**
  * @typedef {{
- *   env: NodeJS.ProcessEnv, cwd: string, home: string, api: string,
+ *   env: NodeJS.ProcessEnv, cwd: string, home: string, fetch: typeof fetch, api: string, skillWeb: string,
  *   json: boolean, interactive: boolean, stdinIsTTY: boolean,
- *   c: import("./output.js").Palette, width: number,
+ *   c: import("./output.js").Palette, width: number, userAgent: string,
  *   readonly tokenSource: string | null,
  *   readonly linked: string | null | undefined,
  *   tilde: (path: string) => string,

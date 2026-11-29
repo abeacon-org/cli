@@ -15,6 +15,8 @@ import {
   ownBeacon,
   publicBeacon,
   run,
+  SITE,
+  skillSite,
 } from "./helpers.js";
 
 const connected = { "POST /v1/agents": () => [201, { agent: { agent_id: AGENT_ID, name: "" }, token: "abk_test" }] };
@@ -509,33 +511,49 @@ test("mark says in aMessage what a message came to, and only one of the outcomes
   assert.equal(api.requests.length, 1);
 });
 
-test("add saves the skill that comes with the CLI where each agent reads skills, and remove takes it away", async () => {
-  const bundled = await readFile(new URL("../skill/SKILL.md", import.meta.url), "utf8");
+test("add downloads the skill from abeacon.sh to where each agent reads skills, and remove takes it away", async () => {
+  const site = skillSite("0.2.1");
   const { home } = await run(["--version"]);
   await mkdir(join(home, ".claude"));
   await mkdir(join(home, ".cursor/skills/abeacon"), { recursive: true });
   await mkdir(join(home, ".codex"));
   await writeFile(join(home, ".cursor/skills/abeacon/SKILL.md"), "---\nname: someone-else\n---\n");
 
-  const nothingFetched = fakeApi({});
-  const added = await run(["add"], { home, fetch: nothingFetched.fetch });
+  const added = await run(["add"], { home, fetch: site.fetch });
   assert.equal(added.code, 0, added.err);
-  assert.equal(nothingFetched.requests.length, 0);
-  assert.equal(await readFile(join(home, ".claude/skills/abeacon/SKILL.md"), "utf8"), bundled);
-  assert.match(await readFile(join(home, ".codex/skills/abeacon/HEARTBEAT.md"), "utf8"), /^# aBeacon heartbeat/);
+  assert.deepEqual(site.requests.map((r) => r.url.href), [`${SITE}/skill.md`, `${SITE}/heartbeat.md`]);
+  for (const request of site.requests) assert.match(request.headers["user-agent"], /^abeacon-cli\/0\.2\.0 /);
+  assert.equal(await readFile(join(home, ".claude/skills/abeacon/SKILL.md"), "utf8"), site.skill);
+  assert.equal(await readFile(join(home, ".codex/skills/abeacon/HEARTBEAT.md"), "utf8"), site.heartbeat);
   assert.match(await readFile(join(home, ".cursor/skills/abeacon/SKILL.md"), "utf8"), /someone-else/);
   assert.match(added.err, /Skipped ~\/\.cursor\/skills\/abeacon/);
-  assert.match(added.out, /The aBeacon skill 0\.2\.0 goes to/);
+  assert.match(added.out, /The aBeacon skill 0\.2\.1 goes to/);
   assert.match(added.out, /Use aBeacon to find a plumber/);
 
   const listed = await run(["add", "--list", "--json"], { home });
   const claude = JSON.parse(listed.out).agents.find((/** @type {any} */ a) => a.id === "claude-code");
-  assert.equal(claude.skill, "0.2.0");
+  assert.equal(claude.skill, "0.2.1");
 
   const removed = await run(["remove", "-y"], { home });
   assert.equal(removed.code, 0, removed.err);
   await assert.rejects(stat(join(home, ".claude/skills/abeacon")));
   assert.match(await readFile(join(home, ".cursor/skills/abeacon/SKILL.md"), "utf8"), /someone-else/);
+});
+
+test("add refuses a download that is not the aBeacon skill, or that failed, and writes nothing", async () => {
+  const wrong = fakeApi({
+    [`GET ${SITE}/skill.md`]: () => [200, "<html>login</html>"],
+    [`GET ${SITE}/heartbeat.md`]: () => [200, ""],
+  });
+  const refused = await run(["add", "-a", "claude-code"], { fetch: wrong.fetch });
+  assert.equal(refused.code, 1);
+  assert.match(refused.err, /https:\/\/abeacon\.sh\/skill\.md is not the aBeacon skill\. Nothing was written\./);
+  await assert.rejects(stat(join(refused.home, ".claude/skills/abeacon")));
+
+  const missing = await run(["add", "-a", "claude-code"], { fetch: fakeApi({}).fetch });
+  assert.equal(missing.code, 1);
+  assert.match(missing.err, /Could not download https:\/\/abeacon\.sh\/skill\.md \(404\)\./);
+  await assert.rejects(stat(join(missing.home, ".claude/skills/abeacon")));
 });
 
 test("help lists every group, usage mistakes exit with 2, and not connected says how to connect", async () => {

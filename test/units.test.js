@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
-import { bundledSkill, SKILL, skillName, skillVersion } from "../src/agents.js";
-import { DEFAULT_API } from "../src/api.js";
+import { SKILL, skillName, skillVersion } from "../src/agents.js";
+import { DEFAULT_API, DEFAULT_WEB } from "../src/api.js";
 import { AMESSAGE_API, amessageCredentialsFile, configDir, setting } from "../src/config.js";
 import { detectAgent, negativeValues } from "../src/main.js";
 import { ago, clean } from "../src/output.js";
@@ -44,20 +44,14 @@ test("aBeacon's key is kept in its own folder, and aMessage's is read where the 
   assert.equal(DEFAULT_API, "https://api.abeacon.sh");
 });
 
-test("the skill that ships is named abeacon, with a version, and only names commands that exist", async () => {
-  const skill = await bundledSkill();
+test("the skill is named abeacon, and is downloaded from abeacon.sh, not shipped in the package", async () => {
   assert.equal(SKILL, "abeacon");
-  assert.equal(skillName(skill.files["SKILL.md"]), "abeacon");
-  assert.match(skill.version ?? "", /^\d+\.\d+\.\d+$/);
+  assert.equal(skillName('---\nname: "abeacon"\n---\n'), "abeacon");
+  assert.equal(skillName("<html>login</html>"), null);
   assert.equal(skillVersion('---\nname: abeacon\nmetadata:\n  version: "1.2.0"\n---\n'), "1.2.0");
-  const { commands } = await import("../src/commands.js");
-  for (const file of Object.values(skill.files)) {
-    for (const [, name] of file.matchAll(/(?<![\w/@-])abeacon ([a-z]+)/g)) assert.ok(commands[name], `the skill names abeacon ${name}`);
-  }
+  assert.equal(DEFAULT_WEB, "https://abeacon.sh");
   const pkg = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
-  assert.ok(pkg.files.includes("skill"), "the skill ships in the package");
-  assert.equal(skill.version, pkg.version, "the skill's version is the CLI's");
-  for (const file of Object.values(skill.files)) assert.doesNotMatch(file, /api\.amessage\.sh\/v1\/beacons|amessage\.sh\/beacon\//, "beacons live on aBeacon now");
+  assert.deepEqual(pkg.files, ["bin", "src", "README.md", "LICENSE"]);
 });
 
 test("a location's age reads in seconds, minutes, hours, then days", () => {

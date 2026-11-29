@@ -6,6 +6,7 @@ import { main } from "../src/main.js";
 
 export const API = "https://api.abeacon.sh";
 export const AMESSAGE = "https://api.amessage.sh";
+export const SITE = "https://abeacon.sh";
 export const BEACON_ID = "76a21240-f7e2-40f3-b45c-1a28aa6dc4b2";
 export const CONVERSATION_ID = "0b6d1c1e-7a52-4c55-9f0e-3b1a2c4d5e6f";
 export const AGENT_ID = "a1b2c3d4-0000-4000-8000-000000000001";
@@ -71,6 +72,17 @@ export function fakeApi(routes) {
     return new Response(status === 204 ? null : text, { status, headers: extra });
   };
   return { fetch, requests };
+}
+
+/**
+ * abeacon.sh serving an aBeacon skill, for `abeacon add` to download.
+ * @param {string} [version]
+ */
+export function skillSite(version = "0.2.1") {
+  const skill = `---\nname: abeacon\nmetadata:\n  version: "${version}"\n---\n# aBeacon\n`;
+  const heartbeat = "# aBeacon heartbeat\n";
+  const site = fakeApi({ [`GET ${SITE}/skill.md`]: () => [200, skill], [`GET ${SITE}/heartbeat.md`]: () => [200, heartbeat] });
+  return { ...site, skill, heartbeat };
 }
 
 /** Write an aMessage key where the amessage CLI saves it. @param {string} home @param {string} token */

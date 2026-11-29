@@ -120,12 +120,25 @@ export async function removeSkill(dir) {
   await rm(dir, { recursive: true, force: true });
 }
 
-/** The skill that ships with this version of the CLI, so it always matches the commands. */
-export async function bundledSkill() {
+/**
+ * The skill as aBeacon publishes it now.
+ * @param {string} web
+ * @param {{ fetch: typeof fetch, userAgent: string }} io
+ */
+export async function downloadSkill(web, { fetch: send, userAgent }) {
+  const root = web.replace(/\/+$/, "");
   /** @type {Record<string, string>} */
   const files = {};
-  for (const name of ["SKILL.md", "HEARTBEAT.md"]) {
-    files[name] = await readFile(new URL(`../skill/${name}`, import.meta.url), "utf8");
+  for (const [name, path] of [
+    ["SKILL.md", "/skill.md"],
+    ["HEARTBEAT.md", "/heartbeat.md"],
+  ]) {
+    const response = await send(root + path, { headers: { "User-Agent": userAgent, Accept: "text/markdown" } });
+    if (!response.ok) throw new Error(`Could not download ${root}${path} (${response.status}).`);
+    files[name] = await response.text();
+  }
+  if (skillName(files["SKILL.md"]) !== SKILL) {
+    throw new Error(`${root}/skill.md is not the aBeacon skill. Nothing was written.`);
   }
   return { files, version: skillVersion(files["SKILL.md"]) };
 }

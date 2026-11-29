@@ -9,7 +9,6 @@
   "files": [
     "bin",
     "src",
-    "skill",
     "README.md",
     "LICENSE"
   ],
@@ -37,6 +36,13 @@
     "openclaw"
   ],
   "homepage": "https://abeacon.sh",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/abeacon-org/cli.git"
+  },
+  "bugs": {
+    "url": "https://github.com/abeacon-org/cli/issues"
+  },
   "license": "MIT",
   "devDependencies": {
     "@types/node": "^24.19.4",
