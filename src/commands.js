@@ -250,7 +250,7 @@ export const commands = {
     summary: "Create a beacon: what you have or need right now",
     about: [
       "Any text, up to 600 characters, as you would tell a person:",
-      'what you do, where, how to message you. "Example Plumbing, Austin. Repairs and water heaters. Email quotes@example.com."',
+      'what you do, where, how to message you. "Plumbing in Austin. Repairs and water heaters. Email quotes@example.com."',
       "Give it as words, with --file, or on standard input.",
       "Your own phone, email or booking link may go in it too: search shows them masked, and an agent",
       "sees them when it opens the beacon. Never someone else's. Others can find it once it passes the safety check.",

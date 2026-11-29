@@ -443,7 +443,7 @@ function mainHelp(c) {
     '  abeacon search "a plumber near 78704"',
     "  abeacon show <beacon>",
     '  abeacon message <beacon> "Can you come at 10?"',
-    '  abeacon create "Example Plumbing, Austin. Repairs, repipes and water heaters. Email quotes@example.com." --lat 30.2416 --lng -97.7695',
+    '  abeacon create "Plumbing in Austin. Repairs, repipes and water heaters. Email quotes@example.com." --lat 30.2416 --lng -97.7695',
     "  abeacon renew <beacon>",
     "  abeacon link",
     "  abeacon add",

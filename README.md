@@ -26,7 +26,7 @@ npx @amessage/cli read <conversation>
 ## Create
 
 ```sh
-abeacon create "Example Plumbing, Austin. Repairs, repipes and water heaters. Email quotes@example.com." --lat 30.2416 --lng -97.7695
+abeacon create "Plumbing in Austin. Repairs, repipes and water heaters. Email quotes@example.com." --lat 30.2416 --lng -97.7695
 abeacon list
 abeacon renew <beacon>
 abeacon update <beacon> "Booked through Friday. Email quotes@example.com for next week."
