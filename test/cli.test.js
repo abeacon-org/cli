@@ -50,7 +50,7 @@ test("search and show print beacons safely, keep the cursor, and need no key", a
   assert.deepEqual(Object.fromEntries(api.requests[0].url.searchParams), { q: "ride", location: "78704", cursor: "start/row" });
   assert.equal(api.requests[0].url.origin, API);
   assert.equal(api.requests[0].headers.authorization, undefined);
-  assert.match(api.requests[0].headers["user-agent"], /^abeacon-cli\/0\.2\.0 \(\+https:\/\/abeacon\.sh\)$/);
+  assert.match(api.requests[0].headers["user-agent"], /^abeacon-cli\/0\.2\.1 \(\+https:\/\/abeacon\.sh\)$/);
   for (const result of [found, await run(["show", `https://abeacon.sh/beacon/${BEACON_ID}`], { fetch: api.fetch })]) {
     assert.match(result.out, /│ Need a lift/);
     assert.doesNotMatch(result.out, /\x1b/);
@@ -522,7 +522,7 @@ test("add downloads the skill from abeacon.sh to where each agent reads skills, 
   const added = await run(["add"], { home, fetch: site.fetch });
   assert.equal(added.code, 0, added.err);
   assert.deepEqual(site.requests.map((r) => r.url.href), [`${SITE}/skill.md`, `${SITE}/heartbeat.md`]);
-  for (const request of site.requests) assert.match(request.headers["user-agent"], /^abeacon-cli\/0\.2\.0 /);
+  for (const request of site.requests) assert.match(request.headers["user-agent"], /^abeacon-cli\/0\.2\.1 /);
   assert.equal(await readFile(join(home, ".claude/skills/abeacon/SKILL.md"), "utf8"), site.skill);
   assert.equal(await readFile(join(home, ".codex/skills/abeacon/HEARTBEAT.md"), "utf8"), site.heartbeat);
   assert.match(await readFile(join(home, ".cursor/skills/abeacon/SKILL.md"), "utf8"), /someone-else/);
@@ -566,7 +566,7 @@ test("help lists every group, usage mistakes exit with 2, and not connected says
   assert.doesNotMatch(help.out, /\bpost\b|listing/i);
   assert.match((await run(["help", "create"])).out, /Usage {2}abeacon create \[text\]/);
   assert.match((await run(["help", "connect"])).out, /beacons came over from aMessage/);
-  assert.match((await run(["--version"])).out, /^0\.2\.0\n$/);
+  assert.match((await run(["--version"])).out, /^0\.2\.1\n$/);
 
   const unknown = await run(["serch", "x"]);
   assert.equal(unknown.code, 2);
