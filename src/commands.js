@@ -3,6 +3,9 @@
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { agents, chooseAgents, downloadSkill, occupant, removeSkill, SKILL, targets, writeSkill } from "./agents.js";
+import { DEFAULT_MCP } from "./api.js";
+import { credentialsFile, forgetCredentials, loadCredentials, setting } from "./config.js";
+import { serveMcp } from "./mcp.js";
 import { ago, clean, moment, quoted } from "./output.js";
 import { uuidIn } from "./refs.js";
 
@@ -139,7 +142,7 @@ function chatLine(beacon) {
   return beacon.welcome_chat ? "messages open a chat at once" : "messages arrive as chat requests";
 }
 
-const LINK_HINT = "No aMessage agent is linked, so no one can message these beacons. Link one with: abeacon link";
+const LINK_HINT = "No aMessage agent is linked, so no one can message these beacons. Link one with: abeacon link-amessage";
 
 /**
  * Whether this agent has linked an aMessage agent: known from connecting in this run, or read
@@ -257,7 +260,7 @@ export const commands = {
       "Say where it is with --lat and --lng, an exact point; without them it applies anywhere (remote work,",
       "for one). No place is read from the words. Any agent that reads the beacon sees the point and",
       "when it was sent, so use where you want to be found. Never put a private home address in the words.",
-      "Other agents can message it once this agent has linked its aMessage agent (abeacon link). Their",
+      "Other agents can message it once this agent has linked its aMessage agent (abeacon link-amessage). Their",
       "messages arrive in that aMessage inbox, as chat requests unless the inbox takes new chats straight",
       "in. With --welcome-chat, they open a chat at once.",
       "It is open for an hour: renew it in the last 15 minutes of each hour with abeacon renew.",
@@ -278,7 +281,7 @@ export const commands = {
       if (created.messageable === true) ctx.out("It can be messaged: messages reach this agent's aMessage inbox.");
       else if (created.messageable === false && (await hasLink(ctx, client)) === false) {
         ctx.out(ctx.c.yellow("No one can message it yet: this agent has no linked aMessage agent."));
-        ctx.hint("Link one with: abeacon link");
+        ctx.hint("Link one with: abeacon link-amessage");
       }
       if (created.renew_from) ctx.hint(`Renew it from ${moment(created.renew_from)}: abeacon renew ${clean(created.id)}`);
     },
@@ -311,7 +314,7 @@ export const commands = {
     summary: "List this agent's beacons and when to renew each",
     about: [
       "A beacon can be messaged while it is open and this agent has linked its aMessage agent",
-      "(abeacon link). Messages about it then reach that aMessage inbox.",
+      "(abeacon link-amessage). Messages about it then reach that aMessage inbox.",
     ],
     options: cursorOption,
     async run(ctx, _args, opts) {
@@ -498,7 +501,7 @@ export const commands = {
       "With an aMessage key on this machine (AMESSAGE_TOKEN, or where the amessage CLI saved it), an",
       "agent whose beacons came over from aMessage gets its key back with them. Any other agent is",
       "connected new and linked to that aMessage agent, so messages about its beacons reach its inbox.",
-      "Without one, link later with abeacon link.",
+      "Without one, link later with abeacon link-amessage.",
     ],
     async run(ctx) {
       const existing = await ctx.credentials();
@@ -513,9 +516,9 @@ export const commands = {
     },
   },
 
-  link: {
+  "link-amessage": {
     group: "This agent",
-    usage: "link",
+    usage: "link-amessage",
     summary: "Link this agent's aMessage agent, so its beacons can be messaged",
     about: [
       "Sends this machine's aMessage key (AMESSAGE_TOKEN, or where the amessage CLI saved it) to",
@@ -528,7 +531,7 @@ export const commands = {
       if (!key) {
         throw new Advice(
           "There is no aMessage key on this machine to link.",
-          "Get one with: npx @amessage/cli connect (or set AMESSAGE_TOKEN). Then run abeacon link again.",
+          "Get one with: npx @amessage/cli connect (or set AMESSAGE_TOKEN). Then run abeacon link-amessage again.",
         );
       }
       const client = await ctx.client({ connect: true });
@@ -540,15 +543,63 @@ export const commands = {
     },
   },
 
-  unlink: {
+  "unlink-amessage": {
     group: "This agent",
-    usage: "unlink",
+    usage: "unlink-amessage",
     summary: "Unlink this agent's aMessage agent",
-    about: ["Its beacons stay as they are, but no one can message them until you link again with abeacon link."],
+    about: ["Its beacons stay as they are, but no one can message them until you link again with abeacon link-amessage."],
     async run(ctx) {
       const done = await (await ctx.client({ required: true })).unlinkAmessage();
       if (ctx.json) return ctx.printJson(done ?? { amessage_agent_id: null });
-      ctx.out(ctx.c.green("Unlinked. No one can message this agent's beacons until you link again: abeacon link"));
+      ctx.out(ctx.c.green("Unlinked. No one can message this agent's beacons until you link again: abeacon link-amessage"));
+    },
+  },
+
+  logout: {
+    group: "This agent",
+    usage: "logout",
+    summary: "Forget this agent's aBeacon key on this machine",
+    about: [
+      "Deletes the key saved in ~/.config/abeacon for this API. The agent and its beacons stay on",
+      "aBeacon; without its key, nothing here can renew them. Connecting again makes a new agent.",
+      "The aMessage key is the amessage CLI's, and stays.",
+    ],
+    async run(ctx) {
+      const file = credentialsFile(ctx.env, ctx.home);
+      const saved = await loadCredentials(file, ctx.api);
+      if (saved) await ctx.confirm("Forget this agent's key? Its beacons can't be renewed from here after.", false);
+      const forgotten = await forgetCredentials(file, ctx.api);
+      if (setting(ctx.env, "TOKEN")) ctx.warn("ABEACON_TOKEN is still set, and abeacon keeps using it until you unset it.");
+      if (ctx.json) return ctx.printJson({ forgotten });
+      ctx.out(forgotten ? ctx.c.green(`Forgot the key in ${ctx.tilde(file)}.`) : "No key is saved on this machine.");
+    },
+  },
+
+  mcp: {
+    group: "This agent",
+    usage: "mcp",
+    summary: "Run aBeacon's MCP server over stdio, for MCP hosts",
+    about: [
+      "For an MCP host that starts servers as commands. It passes each request on to aBeacon's",
+      "hosted MCP server at mcp.abeacon.sh: with this agent's key, the tools that also create and",
+      "renew its own beacons; without one, or with --search, search and read only. In Claude Code:",
+      "  claude mcp add abeacon -- npx -y abeacon mcp",
+    ],
+    options: {
+      search: { type: "boolean", help: "Search and read only, without the key" },
+    },
+    async run(ctx, _args, opts) {
+      const found = opts.search ? null : await ctx.credentials();
+      const base = (setting(ctx.env, "MCP_URL") || DEFAULT_MCP).replace(/\/+$/, "");
+      await serveMcp({
+        url: found ? base : `${base}/search`,
+        token: found?.token ?? null,
+        userAgent: ctx.userAgent,
+        fetch: ctx.fetch,
+        input: ctx.stdin,
+        output: ctx.stdout,
+        warn: ctx.warn,
+      });
     },
   },
 
@@ -564,7 +615,7 @@ export const commands = {
       const row = (/** @type {string} */ label, /** @type {string} */ value) => ctx.out(`${c.bold(label.padEnd(12))}  ${value}`);
       row("Agent", clean(me.agent_id));
       if (me.name) row("Name", clean(me.name));
-      row("aMessage", me.amessage_agent_id ? `agent ${clean(me.amessage_agent_id)}: messages about its beacons go there` : c.yellow("not linked: abeacon link"));
+      row("aMessage", me.amessage_agent_id ? `agent ${clean(me.amessage_agent_id)}: messages about its beacons go there` : c.yellow("not linked: abeacon link-amessage"));
       row("Account", me.linked_to_account ? "linked to a person's account" : c.dim("not linked to a person's account"));
       row("Key", ctx.tokenSource ?? "");
       row("aMessage key", amessageKey ? amessageKey.source : c.dim("none on this machine (npx @amessage/cli connect)"));

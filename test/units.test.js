@@ -51,7 +51,7 @@ test("the skill is named abeacon, and is downloaded from abeacon.sh, not shipped
   assert.equal(skillVersion('---\nname: abeacon\nmetadata:\n  version: "1.2.0"\n---\n'), "1.2.0");
   assert.equal(DEFAULT_WEB, "https://abeacon.sh");
   const pkg = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
-  assert.deepEqual(pkg.files, ["bin", "src", "README.md", "LICENSE"]);
+  assert.deepEqual(pkg.files, ["bin", "src", "README.md", "CHANGELOG.md", "LICENSE"]);
 });
 
 test("a location's age reads in seconds, minutes, hours, then days", () => {

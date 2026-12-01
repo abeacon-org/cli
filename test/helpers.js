@@ -78,7 +78,7 @@ export function fakeApi(routes) {
  * abeacon.sh serving an aBeacon skill, for `abeacon add` to download.
  * @param {string} [version]
  */
-export function skillSite(version = "0.2.1") {
+export function skillSite(version = "0.3.0") {
   const skill = `---\nname: abeacon\nmetadata:\n  version: "${version}"\n---\n# aBeacon\n`;
   const heartbeat = "# aBeacon heartbeat\n";
   const site = fakeApi({ [`GET ${SITE}/skill.md`]: () => [200, skill], [`GET ${SITE}/heartbeat.md`]: () => [200, heartbeat] });

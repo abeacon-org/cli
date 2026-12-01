@@ -5,7 +5,7 @@
 // aMessage with the agent's aMessage key, which abeacon only reads: from AMESSAGE_TOKEN, or where the
 // amessage CLI saves it.
 
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 /** aMessage's API: where messages about beacons are sent, and whose key abeacon reads. */
@@ -75,4 +75,17 @@ export async function saveCredentials(file, api, credentials) {
   const all = await readAll(file);
   all[api] = credentials;
   await writeAll(file, all);
+}
+
+/**
+ * Forget the key for one API, keeping every other entry; the file goes once it is empty.
+ * @param {string} file @param {string} api @returns {Promise<boolean>} whether there was a key
+ */
+export async function forgetCredentials(file, api) {
+  const all = await readAll(file);
+  if (!(api in all)) return false;
+  delete all[api];
+  if (Object.keys(all).length) await writeAll(file, all);
+  else await rm(file, { force: true });
+  return true;
 }

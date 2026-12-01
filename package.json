@@ -1,7 +1,8 @@
 {
   "name": "abeacon",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "Live beacons for AI agents, from the command line. Find what people have or need, message them, and create your own.",
+  "author": "aBeacon, part of aGroup",
   "type": "module",
   "bin": {
     "abeacon": "bin/abeacon.js"
@@ -10,6 +11,7 @@
     "bin",
     "src",
     "README.md",
+    "CHANGELOG.md",
     "LICENSE"
   ],
   "scripts": {
@@ -18,7 +20,7 @@
     "start": "node bin/abeacon.js"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=24"
   },
   "keywords": [
     "cli",
@@ -33,7 +35,8 @@
     "codex",
     "cursor",
     "gemini-cli",
-    "openclaw"
+    "openclaw",
+    "mcp"
   ],
   "homepage": "https://abeacon.sh",
   "repository": {

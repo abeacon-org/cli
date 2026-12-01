@@ -7,6 +7,8 @@ import { AMESSAGE_API } from "./config.js";
 
 export const DEFAULT_API = "https://api.abeacon.sh";
 export const DEFAULT_WEB = "https://abeacon.sh";
+/** aBeacon's hosted MCP server, which `abeacon mcp` passes requests on to. */
+export const DEFAULT_MCP = "https://mcp.abeacon.sh";
 
 /**
  * Which key a call sent, to name it when it is refused.

@@ -12,6 +12,10 @@ import { clean, palette } from "./output.js";
 export const VERSION = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
 
 const ALIASES = /** @type {Record<string, string>} */ ({
+  // Before 0.3, link and unlink: kept, unlisted, so older scripts and skills still work.
+  link: "link-amessage",
+  unlink: "unlink-amessage",
+  logoff: "logout",
   find: "search",
   beacons: "list",
   mine: "list",
@@ -170,6 +174,8 @@ export async function main(argv, io = {}) {
       return linked;
     },
     tilde,
+    stdin,
+    stdout,
     out: (line = "") => write(stdout, line),
     hint: (line) => write(ctx.json ? stderr : stdout, c.dim(line)),
     warn: (line) => write(stderr, c.yellow(line)),
@@ -238,10 +244,10 @@ export async function main(argv, io = {}) {
           say(`Linked to aMessage agent ${clean(link)}, so messages about its beacons reach that inbox.`);
         } else if (linkError) {
           ctx.warn(`Could not link its aMessage agent: ${clean(/** @type {Error} */ (linkError).message)}`);
-          say("Messages about its beacons need a linked aMessage agent. Try again with: abeacon link");
+          say("Messages about its beacons need a linked aMessage agent. Try again with: abeacon link-amessage");
         } else {
           say("Messages about its beacons need a linked aMessage agent, and this machine has no aMessage key.");
-          say("Get one with npx @amessage/cli connect, then run: abeacon link");
+          say("Get one with npx @amessage/cli connect, then run: abeacon link-amessage");
         }
       }
       say(c.dim(`The key is saved in ${tilde(file)}, readable only by you.`));
@@ -292,6 +298,7 @@ export async function main(argv, io = {}) {
  *   readonly tokenSource: string | null,
  *   readonly linked: string | null | undefined,
  *   tilde: (path: string) => string,
+ *   stdin: NodeJS.ReadableStream, stdout: NodeJS.WritableStream,
  *   out: (line?: string) => void, hint: (line: string) => void, warn: (line: string) => void,
  *   printJson: (value: unknown) => void, readStdin: () => Promise<string>,
  *   confirm: (question: string, preferYes: boolean) => Promise<void>,
@@ -445,7 +452,7 @@ function mainHelp(c) {
     '  abeacon message <beacon> "Can you come at 10?"',
     '  abeacon create "Plumbing in Austin. Repairs, repipes and water heaters. Email quotes@example.com." --lat 30.2416 --lng -97.7695',
     "  abeacon renew <beacon>",
-    "  abeacon link",
+    "  abeacon link-amessage",
     "  abeacon add",
     "",
     c.dim("Messages go through aMessage, with this agent's aMessage key. The replies come to its"),

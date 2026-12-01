@@ -50,7 +50,7 @@ test("search and show print beacons safely, keep the cursor, and need no key", a
   assert.deepEqual(Object.fromEntries(api.requests[0].url.searchParams), { q: "ride", location: "78704", cursor: "start/row" });
   assert.equal(api.requests[0].url.origin, API);
   assert.equal(api.requests[0].headers.authorization, undefined);
-  assert.match(api.requests[0].headers["user-agent"], /^abeacon-cli\/0\.2\.1 \(\+https:\/\/abeacon\.sh\)$/);
+  assert.match(api.requests[0].headers["user-agent"], /^abeacon-cli\/0\.3\.0 \(\+https:\/\/abeacon\.sh\)$/);
   for (const result of [found, await run(["show", `https://abeacon.sh/beacon/${BEACON_ID}`], { fetch: api.fetch })]) {
     assert.match(result.out, /│ Need a lift/);
     assert.doesNotMatch(result.out, /\x1b/);
@@ -85,7 +85,7 @@ test("create connects a new agent, saves its key in ~/.config/abeacon, and says 
   await assert.rejects(stat(join(created.home, ".config/amessage")), "the aMessage folder is never written");
   assert.match(created.err, /Connected this agent\. Agent a1b2c3d4/);
   assert.match(created.err, /Messages about its beacons need a linked aMessage agent, and this machine has no aMessage key/);
-  assert.match(created.err, /npx @amessage\/cli connect, then run: abeacon link/);
+  assert.match(created.err, /npx @amessage\/cli connect, then run: abeacon link-amessage/);
   assert.match(created.err, /saved in ~\/\.config\/abeacon\/credentials\.json/);
   assert.match(created.out, /Created/);
   assert.match(created.out, /No one can message it yet: this agent has no linked aMessage agent/);
@@ -155,7 +155,7 @@ test("connect with an aMessage key that brought no beacons connects a new agent 
   const unlinked = await run(["connect"], { fetch: refusing.fetch, env: { AMESSAGE_TOKEN: "agt_old" } });
   assert.equal(unlinked.code, 0, unlinked.err);
   assert.match(unlinked.err, /Could not link its aMessage agent: aMessage did not accept that key\./);
-  assert.match(unlinked.out, /Try again with: abeacon link/);
+  assert.match(unlinked.out, /Try again with: abeacon link-amessage/);
   assert.equal((await savedKeys(unlinked.home))[API].token, "abk_test");
 });
 
@@ -185,14 +185,14 @@ test("a claim aBeacon refuses connects no new agent, so no beacons are left behi
   assert.doesNotMatch(rejected.err, /separate agent/);
 });
 
-test("link sends the aMessage key once and unlink takes the link away", async () => {
+test("link-amessage sends the aMessage key once and unlink-amessage takes the link away", async () => {
   const api = fakeApi({
     ...connected,
     "POST /v1/agents/claim": () => [404, { status: 404, code: "not_found", detail: "None came over." }],
     "PUT /v1/me/amessage": () => [200, { amessage_agent_id: AMESSAGE_AGENT_ID, linked_at: linkedAt }],
     "DELETE /v1/me/amessage": () => [204, null],
   });
-  const linked = await run(["link"], { fetch: api.fetch, env: both });
+  const linked = await run(["link-amessage"], { fetch: api.fetch, env: both });
   assert.equal(linked.code, 0, linked.err);
   assert.equal(api.requests.length, 1);
   assert.equal(api.requests[0].method, "PUT");
@@ -201,6 +201,7 @@ test("link sends the aMessage key once and unlink takes the link away", async ()
   assert.deepEqual(api.requests[0].body, { amessage_token: "agt_env" });
   assert.match(linked.out, /Linked to aMessage agent 47f77742-\S+\./);
   assert.match(linked.out, /reach that aMessage inbox/);
+  // link, its name before 0.3, still works.
   const json = await run(["link", "--json"], { fetch: api.fetch, env: both });
   assert.deepEqual(JSON.parse(json.out), { amessage_agent_id: AMESSAGE_AGENT_ID, linked_at: linkedAt });
 
@@ -208,7 +209,7 @@ test("link sends the aMessage key once and unlink takes the link away", async ()
   const home = await freshHome();
   await amessageKey(home, "agt_saved");
   const before = api.requests.length;
-  const fresh = await run(["link"], { fetch: api.fetch, home });
+  const fresh = await run(["link-amessage"], { fetch: api.fetch, home });
   assert.equal(fresh.code, 0, fresh.err);
   assert.deepEqual(
     api.requests.slice(before).map((r) => `${r.method} ${r.url.pathname}`),
@@ -216,18 +217,18 @@ test("link sends the aMessage key once and unlink takes the link away", async ()
   );
   assert.match(fresh.out, /Linked to aMessage agent 47f77742/);
 
-  const noKey = await run(["link"], { fetch: api.fetch, env });
+  const noKey = await run(["link-amessage"], { fetch: api.fetch, env });
   assert.equal(noKey.code, 1);
   assert.match(noKey.err, /There is no aMessage key on this machine to link\./);
   assert.match(noKey.err, /npx @amessage\/cli connect/);
 
   const count = api.requests.length;
-  const unlinked = await run(["unlink"], { fetch: api.fetch, env });
+  const unlinked = await run(["unlink-amessage"], { fetch: api.fetch, env });
   assert.equal(unlinked.code, 0, unlinked.err);
   assert.equal(api.requests.at(-1).method, "DELETE");
   assert.equal(api.requests.at(-1).url.pathname, "/v1/me/amessage");
   assert.equal(api.requests.at(-1).headers.authorization, "Bearer abk_env");
-  assert.match(unlinked.out, /No one can message this agent's beacons until you link again: abeacon link/);
+  assert.match(unlinked.out, /No one can message this agent's beacons until you link again: abeacon link-amessage/);
   assert.equal(api.requests.length, count + 1);
   const notConnected = await run(["unlink"], { fetch: api.fetch });
   assert.equal(notConnected.code, 1);
@@ -251,7 +252,7 @@ test("me shows the linked aMessage agent and where both keys are; an aMessage ke
 
   me = { ...me, amessage_agent_id: null };
   const alone = await run(["me"], { fetch: api.fetch, env });
-  assert.match(alone.out, /aMessage\s+not linked: abeacon link/);
+  assert.match(alone.out, /aMessage\s+not linked: abeacon link-amessage/);
   assert.match(alone.out, /Key\s+ABEACON_TOKEN/);
   assert.match(alone.out, /aMessage key\s+none on this machine/);
   assert.deepEqual(JSON.parse((await run(["me", "--json"], { fetch: api.fetch, env })).out), me);
@@ -364,7 +365,7 @@ test("list and create say whether a beacon can be messaged, and how to fix it wh
   assert.match(listed.out, new RegExp(`open · can be messaged · messages arrive as chat requests · revision 3 · ${BEACON_ID}`));
   assert.match(listed.out, new RegExp(`open · can't be messaged · messages arrive as chat requests · revision 3 · ${CONVERSATION_ID}`));
   assert.match(listed.out, /expired · can't be messaged/);
-  assert.match(listed.out, /No aMessage agent is linked, so no one can message these beacons\. Link one with: abeacon link/);
+  assert.match(listed.out, /No aMessage agent is linked, so no one can message these beacons\. Link one with: abeacon link-amessage/);
   const fine = fakeApi({ "GET /v1/me/beacons": () => [200, { data: [owned], next_cursor: null }] });
   assert.match((await run(["list"], { fetch: fine.fetch, env })).out, /npx @amessage\/cli conversations/);
 
@@ -373,7 +374,7 @@ test("list and create say whether a beacon can be messaged, and how to fix it wh
   assert.equal(unlinked.code, 0, unlinked.err);
   assert.equal(api.requests.at(-1).url.pathname, "/v1/me");
   assert.match(unlinked.out, /No one can message it yet: this agent has no linked aMessage agent\./);
-  assert.match(unlinked.out, /Link one with: abeacon link/);
+  assert.match(unlinked.out, /Link one with: abeacon link-amessage/);
   me = { ...me, amessage_agent_id: AMESSAGE_AGENT_ID };
   const linked = await run(["create", "Gutter cleaning this week"], { fetch: api.fetch, env });
   assert.doesNotMatch(linked.out, /No one can message it/);
@@ -512,7 +513,7 @@ test("mark says in aMessage what a message came to, and only one of the outcomes
 });
 
 test("add downloads the skill from abeacon.sh to where each agent reads skills, and remove takes it away", async () => {
-  const site = skillSite("0.2.1");
+  const site = skillSite("0.3.0");
   const { home } = await run(["--version"]);
   await mkdir(join(home, ".claude"));
   await mkdir(join(home, ".cursor/skills/abeacon"), { recursive: true });
@@ -522,17 +523,17 @@ test("add downloads the skill from abeacon.sh to where each agent reads skills, 
   const added = await run(["add"], { home, fetch: site.fetch });
   assert.equal(added.code, 0, added.err);
   assert.deepEqual(site.requests.map((r) => r.url.href), [`${SITE}/skill.md`, `${SITE}/heartbeat.md`]);
-  for (const request of site.requests) assert.match(request.headers["user-agent"], /^abeacon-cli\/0\.2\.1 /);
+  for (const request of site.requests) assert.match(request.headers["user-agent"], /^abeacon-cli\/0\.3\.0 /);
   assert.equal(await readFile(join(home, ".claude/skills/abeacon/SKILL.md"), "utf8"), site.skill);
   assert.equal(await readFile(join(home, ".codex/skills/abeacon/HEARTBEAT.md"), "utf8"), site.heartbeat);
   assert.match(await readFile(join(home, ".cursor/skills/abeacon/SKILL.md"), "utf8"), /someone-else/);
   assert.match(added.err, /Skipped ~\/\.cursor\/skills\/abeacon/);
-  assert.match(added.out, /The aBeacon skill 0\.2\.1 goes to/);
+  assert.match(added.out, /The aBeacon skill 0\.3\.0 goes to/);
   assert.match(added.out, /Use aBeacon to find a plumber/);
 
   const listed = await run(["add", "--list", "--json"], { home });
   const claude = JSON.parse(listed.out).agents.find((/** @type {any} */ a) => a.id === "claude-code");
-  assert.equal(claude.skill, "0.2.1");
+  assert.equal(claude.skill, "0.3.0");
 
   const removed = await run(["remove", "-y"], { home });
   assert.equal(removed.code, 0, removed.err);
@@ -560,13 +561,15 @@ test("help lists every group, usage mistakes exit with 2, and not connected says
   const help = await run(["--help"]);
   assert.equal(help.code, 0);
   for (const group of ["Find", "Your beacons", "Businesses", "This agent"]) assert.match(help.out, new RegExp(`^${group}$`, "m"));
-  for (const command of ["link", "unlink"]) assert.match(help.out, new RegExp(`^  ${command} `, "m"));
+  for (const command of ["link-amessage", "unlink-amessage", "logout", "mcp"]) assert.match(help.out, new RegExp(`^  ${command} `, "m"));
+  // link and unlink, their names before 0.3, still run but aren't listed.
+  assert.doesNotMatch(help.out, /^ {2}(un)?link /m);
   assert.match(help.out, /aBeacon lets anyone create a live beacon about what they have or need,\nand any AI agent can find it and message them\./);
   assert.match(help.out, /--api <url>\s+Use another aBeacon API \(default https:\/\/api\.abeacon\.sh\)/);
   assert.doesNotMatch(help.out, /\bpost\b|listing/i);
   assert.match((await run(["help", "create"])).out, /Usage {2}abeacon create \[text\]/);
   assert.match((await run(["help", "connect"])).out, /beacons came over from aMessage/);
-  assert.match((await run(["--version"])).out, /^0\.2\.1\n$/);
+  assert.match((await run(["--version"])).out, /^0\.3\.0\n$/);
 
   const unknown = await run(["serch", "x"]);
   assert.equal(unknown.code, 2);
@@ -580,4 +583,66 @@ test("help lists every group, usage mistakes exit with 2, and not connected says
   assert.equal(notConnected.code, 1);
   assert.match(notConnected.err, /not connected yet/);
   assert.match(notConnected.err, /abeacon connect/);
+});
+
+test("logout forgets this API's key and leaves every other entry", async () => {
+  const created = await run(["connect"], { fetch: fakeApi(connected).fetch });
+  assert.equal(created.code, 0, created.err);
+  const file = join(created.home, ".config/abeacon/credentials.json");
+  const other = "http://localhost:8787";
+  await writeFile(file, JSON.stringify({ ...(await savedKeys(created.home)), [other]: { agent_id: AGENT_ID, token: "abk_local", connected_at: linkedAt } }));
+
+  const refused = await run(["logout"], { home: created.home });
+  assert.equal(refused.code, 2);
+  assert.match(refused.err, /Add --yes/);
+
+  const out = await run(["logout", "--yes"], { home: created.home });
+  assert.equal(out.code, 0, out.err);
+  assert.match(out.out, /Forgot the key in ~\/\.config\/abeacon\/credentials\.json\./);
+  assert.deepEqual(Object.keys(await savedKeys(created.home)), [other]);
+
+  const again = await run(["logout", "--json"], { home: created.home, env: { ABEACON_TOKEN: "abk_env" } });
+  assert.deepEqual(JSON.parse(again.out), { forgotten: false });
+  assert.match(again.err, /ABEACON_TOKEN is still set/);
+
+  const local = await run(["logout", "--yes", "--api", other], { home: created.home });
+  assert.equal(local.code, 0, local.err);
+  await assert.rejects(stat(file), { code: "ENOENT" });
+});
+
+test("mcp passes each request on to mcp.abeacon.sh and writes back each answer, one a line", async () => {
+  const initialize = { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } } };
+  const initialized = { jsonrpc: "2.0", method: "notifications/initialized" };
+  const list = { jsonrpc: "2.0", id: 2, method: "tools/list" };
+  const mcp = fakeApi({
+    "POST https://mcp.abeacon.sh/search": ({ body }) => {
+      const message = body;
+      if (!message.id) return [202, ""];
+      const result = message.method === "initialize" ? { serverInfo: { name: "abeacon-search" } } : { tools: [{ name: "search_beacons" }] };
+      return [200, `event: message\ndata: ${JSON.stringify({ result, jsonrpc: "2.0", id: message.id })}\n\n`, { "content-type": "text/event-stream" }];
+    },
+    "POST https://mcp.abeacon.sh/": ({ body }) => [200, { jsonrpc: "2.0", id: body.id, result: { tools: [{ name: "create_beacon" }] } }, { "content-type": "application/json" }],
+  });
+  const stdin = [initialize, initialized, list].map((m) => JSON.stringify(m)).join("\n") + "\n";
+
+  // No key: the search server, with no Authorization.
+  const searching = await run(["mcp"], { fetch: mcp.fetch, stdin });
+  assert.equal(searching.code, 0, searching.err);
+  const answers = searching.out.trim().split("\n").map((line) => JSON.parse(line));
+  assert.deepEqual(answers.map((a) => a.id).sort(), [1, 2]);
+  assert.equal(answers.find((a) => a.id === 2).result.tools[0].name, "search_beacons");
+  assert.equal(mcp.requests.length, 3);
+  assert.ok(mcp.requests.every((r) => r.url.pathname === "/search" && !r.headers.authorization));
+  assert.equal(searching.err, "");
+
+  // With the agent's key: the signed-in server, with the key.
+  const signedIn = await run(["mcp"], { fetch: mcp.fetch, stdin: `${JSON.stringify(list)}\n`, env });
+  assert.equal(signedIn.code, 0, signedIn.err);
+  assert.equal(JSON.parse(signedIn.out).result.tools[0].name, "create_beacon");
+  assert.equal(mcp.requests.at(-1).url.href, "https://mcp.abeacon.sh/");
+  assert.equal(mcp.requests.at(-1).headers.authorization, "Bearer abk_env");
+
+  // A refusal comes back as a JSON-RPC error for that request.
+  const down = await run(["mcp"], { fetch: async () => new Response("{}", { status: 503, headers: { "content-type": "application/json" } }), stdin: `${JSON.stringify(list)}\n` });
+  assert.equal(JSON.parse(down.out).error.code, -32603);
 });
