@@ -182,17 +182,40 @@ export const commands = {
     ],
     options: {
       location: { type: "string", hint: "place", help: 'Where to look: "78704", "East Austin", "lat,lng" or "remote"' },
+      intent: { type: "string", hint: "offer|request", help: "Which side should answer" },
+      "radius-km": { type: "string", hint: "km", help: "Search radius, 1–400 km" },
+      "min-pay-cents": { type: "string", hint: "cents", help: "Preferred minimum USD pay, with --pay-period" },
+      "pay-period": { type: "string", hint: "hour|year", help: "Period for --min-pay-cents" },
+      "constraints-complete": { type: "boolean", help: "Use the supplied constraints and skip AI extraction" },
       ...cursorOption,
     },
     async run(ctx, args, opts) {
       const query = (await textFrom(ctx, args, undefined)).trim();
       if (!query) throw new UsageError('Say what to search for, for example: abeacon search "a plumber near 78704"');
       if (Array.from(query).length > 300) throw new UsageError("A need can be up to 300 characters.");
+      if (opts.intent !== undefined && !["offer", "request"].includes(opts.intent)) throw new UsageError("--intent takes offer or request.");
+      if ((opts["min-pay-cents"] !== undefined) !== (opts["pay-period"] !== undefined)) throw new UsageError("Supply --min-pay-cents and --pay-period together.");
+      if (opts["pay-period"] !== undefined && !["hour", "year"].includes(opts["pay-period"])) throw new UsageError("--pay-period takes hour or year.");
+      if (opts["min-pay-cents"] !== undefined && (!/^\d+$/.test(opts["min-pay-cents"]) || Number(opts["min-pay-cents"]) > 1_000_000_000)) throw new UsageError("--min-pay-cents takes an integer from 0 to 1000000000.");
+      if (opts["radius-km"] !== undefined && (!/^\d+$/.test(opts["radius-km"]) || Number(opts["radius-km"]) < 1 || Number(opts["radius-km"]) > 400)) throw new UsageError("--radius-km takes an integer from 1 to 400.");
       const client = await ctx.client();
-      const page = await client.search(query, { location: opts.location, cursor: opts.cursor });
+      const page = await client.search(query, {
+        location: opts.location, cursor: opts.cursor, intent: opts.intent, radius_km: opts["radius-km"],
+        min_pay_cents: opts["min-pay-cents"], pay_period: opts["pay-period"],
+        constraints_complete: opts["constraints-complete"] ? "true" : undefined,
+      });
       if (ctx.json) return ctx.printJson(page);
       for (const beacon of page.data) showBeacon(ctx, beacon);
-      if (!page.data.length) ctx.out("No matching beacons.");
+      if (!page.data.length) {
+        const place = clean(page.location ?? "this area");
+        const reasons = {
+          unknown_location: `Could not identify ${place}. Try a town or ZIP code.`,
+          outside_coverage: `aBeacon has no coverage in ${place} yet.`,
+          no_matches: `No matching listings in ${place}.`,
+          end_of_results: "There are no more results.",
+        };
+        ctx.out(reasons[/** @type {keyof typeof reasons} */ (page.empty_reason)] ?? "No matching listings.");
+      }
       ctx.hint(READ_AS_INFORMATION);
       nextPage(ctx, page);
       ctx.hint('Read one: abeacon show <beacon>   Message it: abeacon message <beacon> "your message"');

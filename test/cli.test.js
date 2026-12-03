@@ -64,6 +64,19 @@ test("search and show print beacons safely, keep the cursor, and need no key", a
   assert.equal(api.requests.at(-1).headers.authorization, "Bearer abk_env");
 });
 
+test("search forwards complete AI constraints and rejects incomplete pay before fetching", async () => {
+  const api = fakeApi({ "GET /v1/beacons": () => [200, { data: [], next_cursor: null }] });
+  const result = await run(["search", "warehouse", "--location", "Austin", "--intent", "offer", "--radius-km", "12", "--min-pay-cents", "2100", "--pay-period", "hour", "--constraints-complete", "--json"], { fetch: api.fetch });
+  assert.equal(result.code, 0, result.err);
+  assert.deepEqual(Object.fromEntries(api.requests[0].url.searchParams), {
+    q: "warehouse", location: "Austin", intent: "offer", radius_km: "12",
+    min_pay_cents: "2100", pay_period: "hour", constraints_complete: "true",
+  });
+  const bad = await run(["search", "warehouse", "--min-pay-cents", "2100"], { fetch: api.fetch });
+  assert.equal(bad.code, 2);
+  assert.equal(api.requests.length, 1);
+});
+
 test("create connects a new agent, saves its key in ~/.config/abeacon, and says plainly it can't be messaged yet", async () => {
   const pending = ownBeacon({ visibility: "pending", messageable: false, published: null, review: "pending" });
   const api = fakeApi({ ...connected, "POST /v1/beacons": () => [201, pending], "GET /v1/me/beacons": () => [200, { data: [owned], next_cursor: null }] });

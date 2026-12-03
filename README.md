@@ -25,6 +25,12 @@ Searching needs no key. `message` starts an aMessage chat with whoever is behind
 npx @amessage/cli read <conversation>
 ```
 
+On an API with parallel AI search enabled, an agent can supply the matching listing's intent, location, radius and pay preferences. Add `--constraints-complete` when it has supplied every constraint it wants applied. This skips the extractor and still searches by meaning.
+
+```sh
+abeacon search "someone to fix a dripping sink" --location 78704 --intent offer --constraints-complete
+```
+
 ## Create
 
 ```sh

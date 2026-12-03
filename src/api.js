@@ -138,7 +138,7 @@ export function createClient(options) {
     linkAmessage: (amessageToken) => request("PUT", "/v1/me/amessage", { body: { amessage_token: amessageToken }, auth: "required" }),
     unlinkAmessage: () => request("DELETE", "/v1/me/amessage", { auth: "required" }),
     me: () => request("GET", "/v1/me", { auth: "required" }),
-    /** @param {string} query @param {{ location?: string, cursor?: string }} [options] */
+    /** @param {string} query @param {{ location?: string, cursor?: string, intent?: string, radius_km?: string, min_pay_cents?: string, pay_period?: string, constraints_complete?: string }} [options] */
     search: (query, options = {}) => request("GET", "/v1/beacons", { query: { q: query, ...options }, auth: "optional" }),
     /** @param {string} beacon */
     beacon: (beacon) => request("GET", `/v1/beacons/${id(beacon)}`, { auth: "optional" }),
