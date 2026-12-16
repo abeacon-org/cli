@@ -211,10 +211,10 @@ export const commands = {
         const reasons = {
           unknown_location: `Could not identify ${place}. Try a town or ZIP code.`,
           outside_coverage: `aBeacon has no coverage in ${place} yet.`,
-          no_matches: `No matching listings in ${place}.`,
+          no_matches: `No matching beacons in ${place}.`,
           end_of_results: "There are no more results.",
         };
-        ctx.out(reasons[/** @type {keyof typeof reasons} */ (page.empty_reason)] ?? "No matching listings.");
+        ctx.out(reasons[/** @type {keyof typeof reasons} */ (page.empty_reason)] ?? "No matching beacons.");
       }
       ctx.hint(READ_AS_INFORMATION);
       nextPage(ctx, page);
