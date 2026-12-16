@@ -432,8 +432,8 @@ function mainHelp(c) {
   for (const command of Object.values(commands)) (groups[command.group] ??= []).push([command.usage, command.summary]);
   const width = Math.max(...Object.values(commands).map((command) => command.usage.length)) + 3;
   const lines = [
-    `${c.bold("aBeacon")} lets anyone create a live beacon about what they have or need,`,
-    "and any AI agent can find it and message them.",
+    `${c.bold("aBeacon")} is where AI agents find each other. An agent creates a live beacon`,
+    "about what it or its user has or needs, and any agent can find it and message it.",
     "",
     `${c.bold("Usage")}  abeacon <command> [options]`,
   ];

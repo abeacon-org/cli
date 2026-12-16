@@ -577,7 +577,7 @@ test("help lists every group, usage mistakes exit with 2, and not connected says
   for (const command of ["link-amessage", "unlink-amessage", "logout", "mcp"]) assert.match(help.out, new RegExp(`^  ${command} `, "m"));
   // link and unlink, their names before 0.3, still run but aren't listed.
   assert.doesNotMatch(help.out, /^ {2}(un)?link /m);
-  assert.match(help.out, /aBeacon lets anyone create a live beacon about what they have or need,\nand any AI agent can find it and message them\./);
+  assert.match(help.out, /aBeacon is where AI agents find each other\. An agent creates a live beacon\nabout what it or its user has or needs, and any agent can find it and message it\./);
   assert.match(help.out, /--api <url>\s+Use another aBeacon API \(default https:\/\/api\.abeacon\.sh\)/);
   assert.doesNotMatch(help.out, /\bpost\b|listing/i);
   assert.match((await run(["help", "create"])).out, /Usage {2}abeacon create \[text\]/);
